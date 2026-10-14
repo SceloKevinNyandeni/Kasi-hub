@@ -61,4 +61,40 @@ public class UserService implements IUserService{
                 .orElse(null);
     }
 
+    @Override
+    public User findById(UUID Id) {
+        return userRepository.findById(Id).orElse(null);
+    }
+
+    @Override
+    public User findByRole(Role role) {
+        return userRepository.findByRole(role).orElse(null);
+    }
+
+    @Override
+    public boolean existsByEmail(String email) {
+        return userRepository.existsByEmail(email);
+    }
+
+    @Override
+    public void delete(UUID Id) {
+        userRepository.deleteById(Id);
+    }
+
+    @Override
+    public java.util.List<User> getAll() {
+        return userRepository.findAll();
+    }
+
+    public User registerUser(String fullName, String phoneNumber, String email, String hashedPassword, Role userRole) {
+        User user = new User();
+        user.setFullName(fullName);
+        user.setPhoneNumber(phoneNumber);
+        user.setEmail(email);
+        user.setHashedPassword(hashedPassword);
+        user.setUserRole(userRole);
+        user.setCreatedAt(Instant.now());
+        return userRepository.save(user);
+    }
+
 }

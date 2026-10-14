@@ -15,4 +15,5 @@ public interface IUserService extends IService<User, UUID> {
     User findByDateCreated(Instant dateCreated);
     boolean existsByEmail(String email);
     List<User> getAll();
+    User registerUser(String fullName, String phoneNumber, String email, String hashedPassword, Role userRole);
 }
