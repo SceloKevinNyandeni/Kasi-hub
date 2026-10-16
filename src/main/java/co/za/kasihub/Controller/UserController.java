@@ -20,21 +20,21 @@ public class UserController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<User> registerUser(@RequestBody RequestRegistration request) {
-        User createdUser = userService.registerUser(
-                request.getFullName(),
-                request.getPhoneNumber(),
-                request.getEmail(),
-                request.getHashedPassword(),
-                request.getUserRole()
-        );
-        if (createdUser == null) {
-            return ResponseEntity.badRequest().build(); // Validation failed in Factory
+    public ResponseEntity<?> registerUser(@RequestBody RequestRegistration request) {
+        try {
+            User createdUser = userService.registerUser(
+                    request.getFullName(),
+                    request.getPhoneNumber(),
+                    request.getEmail(),
+                    request.getPassword(),
+                    request.getUserRole()
+            );
+            if (createdUser == null) {
+                return ResponseEntity.badRequest().build(); // Validation failed in Factory
+            }
+            return ResponseEntity.status(HttpStatus.CREATED).body(UserResponseDTO.fromEntity(createdUser));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
         }
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(createdUser);
     }
-
-
-
 }

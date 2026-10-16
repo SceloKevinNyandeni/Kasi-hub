@@ -9,11 +9,12 @@ import java.util.UUID;
 
 public interface IUserService extends IService<User, UUID> {
     User findByEmail(String email);
-    User findByUsername(String fullName);
+    User findByFullName(String fullName);
     User findById(UUID Id);
-    User findByRole(Role role);
-    User findByDateCreated(Instant dateCreated);
+    List<User> findByUserRole(Role userRole);
+    List<User> findByDateCreated(Instant start, Instant end);
     boolean existsByEmail(String email);
     List<User> getAll();
-    User registerUser(String fullName, String phoneNumber, String email, String hashedPassword, Role userRole);
+    User registerUser(String fullName, String phoneNumber, String email, String rawPassword, Role userRole);
+    boolean updatePassword(String email, String newRawPasword);
 }
