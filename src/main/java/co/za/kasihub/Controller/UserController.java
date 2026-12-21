@@ -1,16 +1,34 @@
 package co.za.kasihub.Controller;
 
+import co.za.kasihub.Config.ApiRateLimiter;
+import co.za.kasihub.DTO.DeleteAccountRequest;
+import co.za.kasihub.DTO.LoginRequest;
 import co.za.kasihub.DTO.RequestRegistration;
-import co.za.kasihub.DTO.UpdatePasswordRequest;
+import co.za.kasihub.DTO.UpdateProfileRequest;
 import co.za.kasihub.DTO.UserResponseDTO;
 import co.za.kasihub.Domain.Role;
 import co.za.kasihub.Domain.User;
 import co.za.kasihub.Service.IUserService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -20,16 +38,76 @@ import java.util.UUID;
 @RequestMapping("/api/users")
 public class UserController {
 
+    private static final int STANDARD_SESSION_SECONDS = 60 * 30; // 30 minutes
+    private static final int REMEMBER_ME_SESSION_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
     private final IUserService userService;
+    private final SecurityContextRepository securityContextRepository;
+    private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
+    private final boolean cookieSecure;
 
     @Autowired
-    public UserController(IUserService userService) {
+    public UserController(
+            IUserService userService,
+            SecurityContextRepository securityContextRepository,
+            ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
+            @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure
+    ) {
         this.userService = userService;
+        this.securityContextRepository = securityContextRepository;
+        this.apiRateLimiterProvider = apiRateLimiterProvider;
+        this.cookieSecure = cookieSecure;
     }
 
-    // 1. Register a new user via Factory + PasswordEncoder
+    private void establishSession(
+            User user,
+            boolean rememberMe,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        String roleName = user.getUserRole() != null ? user.getUserRole().name() : Role.USER.name();
+        Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                user.getUserId().toString(),
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + roleName))
+        );
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(authentication);
+        SecurityContextHolder.setContext(context);
+
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            // Rotate session identifier on authentication to prevent session fixation
+            request.changeSessionId();
+            session = request.getSession(false);
+        } else {
+            session = request.getSession(true);
+        }
+        session.setMaxInactiveInterval(rememberMe ? REMEMBER_ME_SESSION_SECONDS : STANDARD_SESSION_SECONDS);
+        securityContextRepository.saveContext(context, request, response);
+
+        ResponseCookie.ResponseCookieBuilder cookieBuilder = ResponseCookie.from("JSESSIONID", session.getId())
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/")
+                .sameSite("Lax");
+        if (rememberMe) {
+            cookieBuilder.maxAge(Duration.ofSeconds(REMEMBER_ME_SESSION_SECONDS));
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE, cookieBuilder.build().toString());
+    }
+
+    // 1. Register a new user via Factory + PasswordEncoder and start an authenticated session
     @PostMapping("/register")
-    public ResponseEntity<?> registerUser(@RequestBody RequestRegistration request) {
+    public ResponseEntity<?> registerUser(
+            @Valid @RequestBody RequestRegistration request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
+        if (rateLimiter != null) {
+            rateLimiter.checkUserRegister(httpRequest.getRemoteAddr());
+        }
         try {
             User createdUser = userService.registerUser(
                     request.getFullName(),
@@ -41,9 +119,128 @@ public class UserController {
             if (createdUser == null) {
                 return ResponseEntity.badRequest().body("User registration failed validation.");
             }
+            establishSession(createdUser, true, httpRequest, httpResponse);
             return ResponseEntity.status(HttpStatus.CREATED).body(UserResponseDTO.fromEntity(createdUser));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+            HttpStatus status = e.getMessage() != null && e.getMessage().startsWith("Email already in use")
+                    ? HttpStatus.CONFLICT
+                    : HttpStatus.BAD_REQUEST;
+            return ResponseEntity.status(status).body(e.getMessage());
+        }
+    }
+
+    // 1b. Authenticate an existing user and start an authenticated session (supports Remember Me)
+    @PostMapping("/login")
+    public ResponseEntity<?> loginUser(
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        if (request == null || request.getEmail() == null || request.getPassword() == null) {
+            return ResponseEntity.badRequest().body("Email and password are required.");
+        }
+        ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
+        if (rateLimiter != null) {
+            rateLimiter.checkUserLogin(request.getEmail(), httpRequest.getRemoteAddr());
+        }
+        User user = userService.authenticate(request.getEmail(), request.getPassword());
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid email or password.");
+        }
+        establishSession(user, request.isRememberMe(), httpRequest, httpResponse);
+        return ResponseEntity.ok(UserResponseDTO.fromEntity(user));
+    }
+
+    // 1c. Clear the current authenticated session
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logoutUser(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        SecurityContextHolder.clearContext();
+        HttpSession session = httpRequest.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
+        ResponseCookie expired = ResponseCookie.from("JSESSIONID", "")
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
+        return ResponseEntity.noContent().build();
+    }
+
+    // 1d. Return currently authenticated session user (used for session hydration)
+    @GetMapping("/me")
+    public ResponseEntity<UserResponseDTO> getCurrentUser(Authentication authentication) {
+        User user = resolveAuthenticatedUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(UserResponseDTO.fromEntity(user));
+    }
+
+    // 1d-b. Update authenticated user's editable profile fields (name and avatar only)
+    @PatchMapping("/me/profile")
+    public ResponseEntity<?> updateMyProfile(
+            @Valid @RequestBody UpdateProfileRequest request,
+            Authentication authentication
+    ) {
+        User user = resolveAuthenticatedUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Authentication is required.");
+        }
+        if (request == null) {
+            return ResponseEntity.badRequest().body("Profile update payload is required.");
+        }
+        User updated = userService.updateProfile(
+                user.getUserId(),
+                request.getFullName(),
+                request.getAvatarId(),
+                request.getAvatarName()
+        );
+        return ResponseEntity.ok(UserResponseDTO.fromEntity(updated));
+    }
+
+    // 1d-c. Self-service account deletion (POPIA right to erasure; requires password confirmation)
+    @DeleteMapping("/me")
+    public ResponseEntity<?> deleteMyAccount(
+            @Valid @RequestBody DeleteAccountRequest request,
+            Authentication authentication,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        User user = resolveAuthenticatedUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Authentication is required.");
+        }
+        userService.deleteOwnAccount(user.getUserId(), request.getPassword());
+
+        SecurityContextHolder.clearContext();
+        HttpSession session = httpRequest.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
+        ResponseCookie expired = ResponseCookie.from("JSESSIONID", "")
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
+        return ResponseEntity.noContent().build();
+    }
+
+    private User resolveAuthenticatedUser(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated() || authentication.getName() == null) {
+            return null;
+        }
+        try {
+            UUID userId = UUID.fromString(authentication.getName());
+            return userService.findById(userId);
+        } catch (IllegalArgumentException ex) {
+            return userService.findByEmail(authentication.getName());
         }
     }
 
@@ -74,27 +271,7 @@ public class UserController {
         return ResponseEntity.ok(UserResponseDTO.fromEntity(user));
     }
 
-    // 5. Find user by Email (IUserService.findByEmail)
-    @GetMapping("/email")
-    public ResponseEntity<UserResponseDTO> findByEmail(@RequestParam String email) {
-        User user = userService.findByEmail(email);
-        if (user == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(UserResponseDTO.fromEntity(user));
-    }
-
-    // 6. Find user by Full Name (IUserService.findByFullName)
-    @GetMapping("/full-name")
-    public ResponseEntity<UserResponseDTO> findByFullName(@RequestParam String fullName) {
-        User user = userService.findByFullName(fullName);
-        if (user == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(UserResponseDTO.fromEntity(user));
-    }
-
-    // 7. Find users by Role (IUserService.findByUserRole)
+    // 5. Find users by Role (IUserService.findByUserRole - restricted at SecurityConfig)
     @GetMapping("/role/{userRole}")
     public ResponseEntity<List<UserResponseDTO>> findByUserRole(@PathVariable Role userRole) {
         List<UserResponseDTO> users = userService.findByUserRole(userRole)
@@ -117,14 +294,7 @@ public class UserController {
         return ResponseEntity.ok(users);
     }
 
-    // 9. Check if email exists (IUserService.existsByEmail)
-    @GetMapping("/exists")
-    public ResponseEntity<Map<String, Boolean>> existsByEmail(@RequestParam String email) {
-        boolean exists = userService.existsByEmail(email);
-        return ResponseEntity.ok(Map.of("exists", exists));
-    }
-
-    // 10. Update user details (IService.update)
+    // 7. Update user details (IService.update - restricted at SecurityConfig)
     @PutMapping("/{id}")
     public ResponseEntity<UserResponseDTO> update(@PathVariable UUID id, @RequestBody User updatedUser) {
         User existingUser = userService.read(id);
@@ -135,23 +305,15 @@ public class UserController {
         existingUser.setFullName(updatedUser.getFullName());
         existingUser.setPhoneNumber(updatedUser.getPhoneNumber());
         existingUser.setEmail(updatedUser.getEmail());
-        existingUser.setUserRole(updatedUser.getUserRole());
+        if (updatedUser.getUserRole() != null && updatedUser.getUserRole() != Role.ADMIN) {
+            existingUser.setUserRole(updatedUser.getUserRole());
+        }
 
         User savedUser = userService.update(existingUser);
         return ResponseEntity.ok(UserResponseDTO.fromEntity(savedUser));
     }
 
-    // 11. Update user password by email (IUserService.updatePassword)
-    @PatchMapping("/password")
-    public ResponseEntity<String> updatePassword(@RequestBody UpdatePasswordRequest request) {
-        boolean updated = userService.updatePassword(request.getEmail(), request.getNewPassword());
-        if (!updated) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("No user found with email: " + request.getEmail());
-        }
-        return ResponseEntity.ok("Password updated successfully.");
-    }
-
-    // 12. Delete user by ID (IService.delete)
+    // 11. Delete user by ID (IService.delete)
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         if (userService.read(id) == null) {

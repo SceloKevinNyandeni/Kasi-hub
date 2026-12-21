@@ -16,5 +16,9 @@ public interface IUserService extends IService<User, UUID> {
     boolean existsByEmail(String email);
     List<User> getAll();
     User registerUser(String fullName, String phoneNumber, String email, String rawPassword, Role userRole);
+    User authenticate(String email, String rawPassword);
+    User updateProfile(UUID userId, String fullName, String avatarId);
+    User updateProfile(UUID userId, String fullName, String avatarId, String avatarName);
     boolean updatePassword(String email, String newRawPasword);
+    void deleteOwnAccount(UUID userId, String currentPassword);
 }

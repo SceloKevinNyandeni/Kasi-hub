@@ -17,4 +17,10 @@ public class UpdateProfileRequest {
 
     @Pattern(regexp = AvatarCatalog.AVATAR_ID_REGEX, message = "Invalid avatar selection.")
     private String avatarId;
+
+    @Pattern(
+            regexp = AvatarCatalog.OPTIONAL_AVATAR_NAME_REGEX,
+            message = "Avatar name must be one word (1-30 letters, numbers, or standard characters) with no spaces or emojis."
+    )
+    private String avatarName;
 }

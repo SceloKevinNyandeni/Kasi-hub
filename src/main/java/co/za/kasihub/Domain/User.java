@@ -29,6 +29,13 @@ public class User {
 
     @Enumerated(EnumType.ORDINAL)
     private Role userRole;
+
+    @Column(name = "avatar_id", length = 64)
+    private String avatarId;
+
+    @Column(name = "avatar_name", length = 30)
+    private String avatarName;
+
     private Instant createdAt;
 }
 

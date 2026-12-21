@@ -200,6 +200,12 @@ public class UserService implements IUserService {
     @Override
     @Transactional
     public User updateProfile(UUID userId, String fullName, String avatarId) {
+        return updateProfile(userId, fullName, avatarId, null);
+    }
+
+    @Override
+    @Transactional
+    public User updateProfile(UUID userId, String fullName, String avatarId, String avatarName) {
         if (userId == null) {
             throw new IllegalArgumentException("User ID is required.");
         }
@@ -213,10 +219,20 @@ public class UserService implements IUserService {
             throw new IllegalArgumentException("Invalid avatar selection.");
         }
 
+        if (!AvatarCatalog.isValidAvatarName(avatarName)) {
+            throw new IllegalArgumentException(
+                    "Avatar name must be one word (1-30 letters, numbers, or standard characters) with no spaces or emojis."
+            );
+        }
+        String normalizedAvatarName = normalizedAvatar == null
+                ? null
+                : AvatarCatalog.normalizeAvatarName(avatarName);
+
         User existing = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User account not found."));
         existing.setFullName(trimmedName);
         existing.setAvatarId(normalizedAvatar);
+        existing.setAvatarName(normalizedAvatarName);
         return userRepository.save(existing);
     }
 

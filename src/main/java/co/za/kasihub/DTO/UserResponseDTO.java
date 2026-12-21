@@ -17,6 +17,8 @@ public class UserResponseDTO {
     private String email;
     private String phoneNumber;
     private Role userRole;
+    private String avatarId;
+    private String avatarName;
     private Instant createdAt;
 
     public static UserResponseDTO fromEntity(User user) {
@@ -26,6 +28,8 @@ public class UserResponseDTO {
                 .email(user.getEmail())
                 .phoneNumber(user.getPhoneNumber())
                 .userRole(user.getUserRole())
+                .avatarId(user.getAvatarId())
+                .avatarName(user.getAvatarName())
                 .createdAt(user.getCreatedAt())
                 .build();
     }

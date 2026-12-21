@@ -130,4 +130,44 @@ class UserAuthTest {
                     .hasMessage("Invalid avatar selection.");
         }
     }
+
+    @Test
+    void updateProfile_validatesSingleWordCustomAvatarNameWithoutSpacesOrEmojis() {
+        UUID id = UUID.randomUUID();
+        User existing = new User();
+        existing.setUserId(id);
+        existing.setFullName("Member");
+        existing.setEmail("member@kasihub.co.za");
+        existing.setUserRole(Role.USER);
+
+        when(userRepository.findById(id)).thenReturn(Optional.of(existing));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Valid single-word names using alphabets, characters, and numbers
+        for (String validName : new String[]{"Ace", "Kasi_01!", "Nova-99", "Hero#7", "Z3ro.X"}) {
+            User saved = userService.updateProfile(id, "Member", "animal-4", validName);
+            assertThat(saved.getAvatarId()).isEqualTo("animal-4");
+            assertThat(saved.getAvatarName()).isEqualTo(validName);
+        }
+
+        // Clearing avatar also clears avatarName
+        User cleared = userService.updateProfile(id, "Member", null, "Ace");
+        assertThat(cleared.getAvatarId()).isNull();
+        assertThat(cleared.getAvatarName()).isNull();
+
+        // Reject spaces (two words or padding), emojis, and > 30 chars
+        for (String invalidName : new String[]{
+                "My Avatar",
+                " Ace",
+                "Ace ",
+                "Nova🔥",
+                "🦁",
+                "Cool😊1",
+                "a".repeat(31)
+        }) {
+            assertThatThrownBy(() -> userService.updateProfile(id, "Member", "animal-4", invalidName))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("one word");
+        }
+    }
 }
