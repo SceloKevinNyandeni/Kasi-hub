@@ -28,7 +28,7 @@
     </scm>
     <properties>
         <java.version>25</java.version>
-        <cloud-sql-socket-factory.version>1.31.2</cloud-sql-socket-factory.version>
+        <cloud-sql-socket-factory.version>1.31.3</cloud-sql-socket-factory.version>
     </properties>
     <dependencies>
         <dependency>
