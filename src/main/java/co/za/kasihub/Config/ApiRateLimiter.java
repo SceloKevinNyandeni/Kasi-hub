@@ -29,6 +29,7 @@ public class ApiRateLimiter {
     public static final int MAX_ADMIN_LOGIN_PER_EMAIL = 6;
     public static final int MAX_GEO_PER_IP = 40;
     public static final int MAX_ROUTE_PER_IP = 30;
+    public static final int MAX_MESSAGE_SEND_PER_USER = 40;
 
     private static final int MAX_BUCKET_KEYS = 5_000;
 
@@ -40,6 +41,7 @@ public class ApiRateLimiter {
     private final Map<String, Deque<Instant>> adminLoginEmailBuckets = new ConcurrentHashMap<>();
     private final Map<String, Deque<Instant>> geoIpBuckets = new ConcurrentHashMap<>();
     private final Map<String, Deque<Instant>> routeIpBuckets = new ConcurrentHashMap<>();
+    private final Map<String, Deque<Instant>> messageUserBuckets = new ConcurrentHashMap<>();
 
     public ApiRateLimiter() {
         this(Clock.systemUTC());
@@ -108,6 +110,15 @@ public class ApiRateLimiter {
         );
     }
 
+    public void checkMessageSend(String userKey) {
+        Instant now = clock.instant();
+        String safeKey = normalizeKey(userKey, "unknown");
+        checkAndRecord(
+                messageUserBuckets, safeKey, MAX_MESSAGE_SEND_PER_USER, GEO_WINDOW, now,
+                "You are sending messages too quickly. Please wait a moment before sending again."
+        );
+    }
+
     public void clearAll() {
         userLoginIpBuckets.clear();
         userLoginEmailBuckets.clear();
@@ -116,6 +127,7 @@ public class ApiRateLimiter {
         adminLoginEmailBuckets.clear();
         geoIpBuckets.clear();
         routeIpBuckets.clear();
+        messageUserBuckets.clear();
     }
 
     private void checkAndRecord(

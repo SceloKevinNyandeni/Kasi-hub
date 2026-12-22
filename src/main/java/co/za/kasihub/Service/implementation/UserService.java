@@ -8,6 +8,7 @@ import co.za.kasihub.Repository.ListingRepository;
 import co.za.kasihub.Repository.SavedListingRepository;
 import co.za.kasihub.Repository.UserRepository;
 import co.za.kasihub.Service.IUserService;
+import co.za.kasihub.messaging.ConversationRepository;
 import co.za.kasihub.passwordreset.PasswordResetRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +30,7 @@ public class UserService implements IUserService {
     private final ListingRepository listingRepository;
     private final SavedListingRepository savedListingRepository;
     private final PasswordResetRepository passwordResetRepository;
+    private final ConversationRepository conversationRepository;
 
     public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
@@ -36,6 +38,7 @@ public class UserService implements IUserService {
         this.listingRepository = null;
         this.savedListingRepository = null;
         this.passwordResetRepository = null;
+        this.conversationRepository = null;
     }
 
     @Autowired
@@ -44,13 +47,15 @@ public class UserService implements IUserService {
             PasswordEncoder passwordEncoder,
             ObjectProvider<ListingRepository> listingRepositoryProvider,
             ObjectProvider<SavedListingRepository> savedListingRepositoryProvider,
-            ObjectProvider<PasswordResetRepository> passwordResetRepositoryProvider
+            ObjectProvider<PasswordResetRepository> passwordResetRepositoryProvider,
+            ObjectProvider<ConversationRepository> conversationRepositoryProvider
     ) {
         this.passwordEncoder = passwordEncoder;
         this.userRepository = userRepository;
         this.listingRepository = listingRepositoryProvider.getIfAvailable();
         this.savedListingRepository = savedListingRepositoryProvider.getIfAvailable();
         this.passwordResetRepository = passwordResetRepositoryProvider.getIfAvailable();
+        this.conversationRepository = conversationRepositoryProvider.getIfAvailable();
     }
 
     private static String normalizeEmail(String email) {
@@ -272,6 +277,9 @@ public class UserService implements IUserService {
             throw new IllegalArgumentException("Current password is incorrect.");
         }
 
+        if (conversationRepository != null) {
+            conversationRepository.deleteAll(conversationRepository.findAllForUser(userId));
+        }
         if (savedListingRepository != null) {
             savedListingRepository.deleteAllByUserUserId(userId);
         }
