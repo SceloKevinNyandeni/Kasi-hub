@@ -26,18 +26,21 @@ public class PasswordResetController {
 
     private final PasswordResetService passwordResetService;
     private final boolean cookieSecure;
+    private final String cookieSameSite;
 
     public PasswordResetController(PasswordResetService passwordResetService) {
-        this(passwordResetService, false);
+        this(passwordResetService, false, "Lax");
     }
 
     @Autowired
     public PasswordResetController(
             PasswordResetService passwordResetService,
-            @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure
+            @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
+            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite
     ) {
         this.passwordResetService = passwordResetService;
         this.cookieSecure = cookieSecure;
+        this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
     }
 
     @PostMapping("/forgot-password")
@@ -82,7 +85,7 @@ public class PasswordResetController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .path("/")
-                .sameSite("Lax")
+                .sameSite(cookieSameSite)
                 .maxAge(0)
                 .build();
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());

@@ -28,6 +28,7 @@
     </scm>
     <properties>
         <java.version>25</java.version>
+        <cloud-sql-socket-factory.version>1.31.2</cloud-sql-socket-factory.version>
     </properties>
     <dependencies>
         <dependency>
@@ -63,10 +64,16 @@
             <optional>true</optional>
         </dependency>
 
-        <!-- Source: https://mvnrepository.com/artifact/com.mysql/mysql-connector-j -->
+        <!-- PostgreSQL JDBC driver and Google Cloud SQL JDBC Socket Factory (for Cloud Run Unix socket connectivity) -->
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.google.cloud.sql</groupId>
+            <artifactId>postgres-socket-factory</artifactId>
+            <version>${cloud-sql-socket-factory.version}</version>
             <scope>runtime</scope>
         </dependency>
 

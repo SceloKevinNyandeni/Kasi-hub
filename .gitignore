@@ -34,6 +34,7 @@ build/
 
 ### Environment & Secrets ###
 .env
+.env.*
 *.env
 !.env.example
 

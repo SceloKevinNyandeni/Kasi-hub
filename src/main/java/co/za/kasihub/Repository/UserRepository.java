@@ -15,13 +15,16 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmail(String email);
+    Optional<User> findByEmailIgnoreCase(String email);
+    Optional<User> findByPhoneNumber(String phoneNumber);
     Optional<User> findByFullName(String fullName);
     List<User> findByUserRole(Role userRole);
     List<User> findByCreatedAtBetween(Instant start, Instant end);
     boolean existsByEmail(String email);
+    boolean existsByEmailIgnoreCase(String email);
+    long countByUserRole(Role userRole);
 
-    @Modifying
-    @Query("UPDATE User u SET u.hashedPassword = :hashedPassword WHERE u.email = :email")
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE User u SET u.hashedPassword = :hashedPassword WHERE LOWER(u.email) = LOWER(:email)")
     int updatePasswordByEmail(@Param("email") String email, @Param("hashedPassword") String hashedPassword);
 }
-

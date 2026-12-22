@@ -45,18 +45,21 @@ public class UserController {
     private final SecurityContextRepository securityContextRepository;
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
     private final boolean cookieSecure;
+    private final String cookieSameSite;
 
     @Autowired
     public UserController(
             IUserService userService,
             SecurityContextRepository securityContextRepository,
             ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
-            @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure
+            @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
+            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite
     ) {
         this.userService = userService;
         this.securityContextRepository = securityContextRepository;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
         this.cookieSecure = cookieSecure;
+        this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
     }
 
     private void establishSession(
@@ -90,7 +93,7 @@ public class UserController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .path("/")
-                .sameSite("Lax");
+                .sameSite(cookieSameSite);
         if (rememberMe) {
             cookieBuilder.maxAge(Duration.ofSeconds(REMEMBER_ME_SESSION_SECONDS));
         }
@@ -163,7 +166,7 @@ public class UserController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .path("/")
-                .sameSite("Lax")
+                .sameSite(cookieSameSite)
                 .maxAge(0)
                 .build();
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
@@ -225,7 +228,7 @@ public class UserController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .path("/")
-                .sameSite("Lax")
+                .sameSite(cookieSameSite)
                 .maxAge(0)
                 .build();
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());

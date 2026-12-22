@@ -1,0 +1,61 @@
+groups:
+  - name: kasihub-api-slo-alerts
+    rules:
+      - alert: KasiHubApiDown
+        expr: up{job="kasihub-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kasi Hub API metrics target is unreachable"
+          description: "Prometheus has failed to scrape kasihub-api for over 1 minute."
+
+      - alert: KasiHubHigh5xxErrorRate
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{outcome="SERVER_ERROR"}[5m]))
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 0.001)
+          ) > 0.02
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kasi Hub API 5xx error rate exceeds 2%"
+          description: "More than 2% of HTTP requests returned 5xx errors over the last 5 minutes."
+
+      - alert: KasiHubHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[5m])) by (le)
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kasi Hub API p95 latency above 500ms"
+          description: "95th percentile response time exceeded 500ms for 5 consecutive minutes."
+
+      - alert: KasiHubHikariPoolExhausted
+        expr: hikaricp_connections_pending > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kasi Hub PostgreSQL connection pool has pending threads"
+          description: "Threads are waiting for free connections in KasiHubHikariPool."
+
+      - alert: KasiHubHighJvmHeapUsage
+        expr: |
+          (
+            sum(jvm_memory_used_bytes{area="heap"})
+            /
+            clamp_min(sum(jvm_memory_max_bytes{area="heap"}), 1)
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kasi Hub JVM heap usage exceeds 85%"
+          description: "JVM heap memory utilization has stayed above 85% for 5 minutes."

@@ -1,0 +1,115 @@
+name: Backend Release CD (Staging -> Production)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: 'Promote verified staging build to production (requires environment approval)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}-backend
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Run full Maven & PostGIS Testcontainers suite
+        run: ./mvnw -B test
+
+  build-and-publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute immutable image tag
+        id: meta
+        run: |
+          IMAGE_LOWER="$(echo "${REGISTRY}/${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')"
+          echo "sha_tag=${IMAGE_LOWER}:sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Build and push immutable backend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.sha_tag }}
+
+  deploy-staging:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger staging deployment webhook
+        if: ${{ secrets.STAGING_DEPLOY_WEBHOOK_URL != '' }}
+        env:
+          WEBHOOK_URL: ${{ secrets.STAGING_DEPLOY_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.STAGING_DEPLOY_TOKEN }}
+          IMAGE_TAG: ${{ needs.build-and-publish.outputs.image_tag }}
+        run: |
+          curl -fsS -X POST "$WEBHOOK_URL" \
+            -H "Authorization: Bearer ${WEBHOOK_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"image\":\"${IMAGE_TAG}\",\"environment\":\"staging\",\"sha\":\"${GITHUB_SHA}\"}"
+      - name: Run staging synthetic uptime & security probe
+        if: ${{ vars.STAGING_API_BASE_URL != '' }}
+        env:
+          API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}
+        run: bash ./ops/scripts/uptime-probe.sh
+
+  deploy-production:
+    needs: [build-and-publish, deploy-staging]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.deploy_production == true
+    runs-on: ubuntu-latest
+    # Configure Required Reviewers on the GitHub "production" environment for manual approval gate
+    environment:
+      name: production
+      url: ${{ vars.PROD_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger production deployment webhook
+        if: ${{ secrets.PROD_DEPLOY_WEBHOOK_URL != '' }}
+        env:
+          WEBHOOK_URL: ${{ secrets.PROD_DEPLOY_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.PROD_DEPLOY_TOKEN }}
+          IMAGE_TAG: ${{ needs.build-and-publish.outputs.image_tag }}
+        run: |
+          curl -fsS -X POST "$WEBHOOK_URL" \
+            -H "Authorization: Bearer ${WEBHOOK_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"image\":\"${IMAGE_TAG}\",\"environment\":\"production\",\"sha\":\"${GITHUB_SHA}\"}"
+      - name: Verify production readiness & security boundary
+        if: ${{ vars.PROD_API_BASE_URL != '' }}
+        env:
+          API_BASE_URL: ${{ vars.PROD_API_BASE_URL }}
+        run: bash ./ops/scripts/uptime-probe.sh
+      - name: Print rollback instructions on failure
+        if: failure()
+        run: |
+          echo "::error::Production verification failed. Roll back immediately to the previous immutable ghcr.io image SHA (see OPERATIONS.md Section 3)."

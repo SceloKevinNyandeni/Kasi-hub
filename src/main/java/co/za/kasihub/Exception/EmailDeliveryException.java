@@ -1,0 +1,7 @@
+package co.za.kasihub.Exception;
+
+public class EmailDeliveryException extends RuntimeException {
+    public EmailDeliveryException(String message, Throwable cause) {
+        super(message, cause);
+    }
+}

@@ -1,0 +1,22 @@
+name: Backend Security & CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Run Maven tests
+        run: ./mvnw -B test
+      - name: Run OWASP dependency check (advisory)
+        continue-on-error: true
+        run: ./mvnw -B org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=7

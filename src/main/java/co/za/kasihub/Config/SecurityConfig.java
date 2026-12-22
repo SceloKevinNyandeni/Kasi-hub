@@ -51,12 +51,14 @@ public class SecurityConfig {
 
     private final List<String> allowedOrigins;
     private final boolean csrfCookieSecure;
+    private final String csrfCookieSameSite;
     private final int serverPort;
     private final int managementPort;
 
     public SecurityConfig(
             @Value("${kasihub.cors.allowed-origins:http://localhost:5173,http://127.0.0.1:5173}") String allowedOriginsCsv,
             @Value("${kasihub.user.session.cookie-secure:false}") boolean csrfCookieSecure,
+            @Value("${kasihub.user.session.cookie-same-site:Lax}") String csrfCookieSameSite,
             @Value("${server.port:8080}") int serverPort,
             @Value("${management.server.port:${server.port:8080}}") int managementPort
     ) {
@@ -65,6 +67,7 @@ public class SecurityConfig {
                 .filter(s -> !s.isEmpty())
                 .toList();
         this.csrfCookieSecure = csrfCookieSecure;
+        this.csrfCookieSameSite = StringUtils.hasText(csrfCookieSameSite) ? csrfCookieSameSite.trim() : "Lax";
         this.serverPort = serverPort;
         this.managementPort = managementPort;
     }
@@ -97,7 +100,7 @@ public class SecurityConfig {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookiePath("/");
         repository.setCookieCustomizer(builder -> builder
-                .sameSite("Lax")
+                .sameSite(csrfCookieSameSite)
                 .secure(csrfCookieSecure)
         );
         return repository;

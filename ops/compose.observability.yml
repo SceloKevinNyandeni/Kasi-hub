@@ -1,0 +1,113 @@
+# Kasi Hub — Staging / Production Reference Stack with PostGIS, Prometheus & Frontend
+# Usage:
+#   docker compose -f ops/compose.observability.yml --env-file .env.staging up -d --build
+#
+# Notes:
+# - Never commit real .env.staging or .env.prod files to Git.
+# - Backend management port (8081 /actuator/prometheus) stays internal to the private Docker
+#   network and is NEVER published publicly. Prometheus binds to loopback (127.0.0.1:9090) only.
+
+services:
+  postgres:
+    image: postgis/postgis:17-3.5-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=5
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f
+    environment:
+      POSTGRES_DB: ${DB_NAME:-kasi_hub}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - kasi_hub_pgdata:/var/lib/postgresql/data
+      - kasi_hub_wal_archive:/var/lib/postgresql/wal_archive
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_NAME:-kasi_hub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-staging}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-kasi_hub}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_SSL_MODE: ${DB_SSL_MODE:-disable}
+      MANAGEMENT_PORT: 8081
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
+      USER_SESSION_COOKIE_SECURE: ${USER_SESSION_COOKIE_SECURE:-true}
+      ADMIN_SESSION_COOKIE_SECURE: ${ADMIN_SESSION_COOKIE_SECURE:-true}
+      MAIL_HOST: ${MAIL_HOST:?MAIL_HOST is required}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@kasihub.co.za}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Kasi Hub}
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ../../kasi-hub-frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+        VITE_TELEMETRY_ENDPOINT: ${VITE_TELEMETRY_ENDPOINT:-}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:80"
+    networks:
+      - internal
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - kasi_hub_prom_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - internal
+
+volumes:
+  kasi_hub_pgdata:
+  kasi_hub_wal_archive:
+  kasi_hub_prom_data:
+
+networks:
+  internal:
+    driver: bridge
