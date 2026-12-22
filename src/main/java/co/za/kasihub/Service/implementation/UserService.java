@@ -5,6 +5,7 @@ import co.za.kasihub.Domain.Role;
 import co.za.kasihub.Domain.User;
 import co.za.kasihub.Factory.UserFactory;
 import co.za.kasihub.Repository.ListingRepository;
+import co.za.kasihub.Repository.SavedListingRepository;
 import co.za.kasihub.Repository.UserRepository;
 import co.za.kasihub.Service.IUserService;
 import co.za.kasihub.passwordreset.PasswordResetRepository;
@@ -26,12 +27,14 @@ public class UserService implements IUserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final ListingRepository listingRepository;
+    private final SavedListingRepository savedListingRepository;
     private final PasswordResetRepository passwordResetRepository;
 
     public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.listingRepository = null;
+        this.savedListingRepository = null;
         this.passwordResetRepository = null;
     }
 
@@ -40,11 +43,13 @@ public class UserService implements IUserService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             ObjectProvider<ListingRepository> listingRepositoryProvider,
+            ObjectProvider<SavedListingRepository> savedListingRepositoryProvider,
             ObjectProvider<PasswordResetRepository> passwordResetRepositoryProvider
     ) {
         this.passwordEncoder = passwordEncoder;
         this.userRepository = userRepository;
         this.listingRepository = listingRepositoryProvider.getIfAvailable();
+        this.savedListingRepository = savedListingRepositoryProvider.getIfAvailable();
         this.passwordResetRepository = passwordResetRepositoryProvider.getIfAvailable();
     }
 
@@ -267,6 +272,9 @@ public class UserService implements IUserService {
             throw new IllegalArgumentException("Current password is incorrect.");
         }
 
+        if (savedListingRepository != null) {
+            savedListingRepository.deleteAllByUserUserId(userId);
+        }
         if (listingRepository != null) {
             listingRepository.deleteAll(listingRepository.findByProviderId(userId));
         }
