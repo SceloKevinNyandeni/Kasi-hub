@@ -34,7 +34,7 @@ class ListingRepositoryIntegrationTest {
     void persistsListingWithSpatialPointAndProviderRelationship() {
         User provider = userRepository.save(UserFactory.createUser(
                 "Sipho Khumalo",
-                "0821234567",
+                "0829994567",
                 "sipho.provider@kasihub.co.za",
                 "hashed-secret",
                 Role.SERVICE_PROVIDER
@@ -89,6 +89,6 @@ class ListingRepositoryIntegrationTest {
         long activeBackroomCount = listingRepository.countActiveByCategory(Category.BACKROOM);
         assertThat(activeBackroomCount).isEqualTo(1L);
 
-        assertThat(userRepository.findByPhoneNumber("0821234567")).isPresent();
+        assertThat(userRepository.findByPhoneNumber("0829994567")).isPresent();
     }
 }

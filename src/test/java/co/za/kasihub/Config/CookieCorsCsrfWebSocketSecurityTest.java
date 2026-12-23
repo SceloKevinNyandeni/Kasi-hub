@@ -10,6 +10,7 @@ import co.za.kasihub.messaging.HttpSessionHandshakeInterceptor;
 import co.za.kasihub.messaging.StompAuthChannelInterceptor;
 import co.za.kasihub.messaging.WebSocketConfig;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -97,6 +98,15 @@ class CookieCorsCsrfWebSocketSecurityTest {
 
     @BeforeEach
     void setUp() {
+        cleanUp();
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanUp();
+    }
+
+    private void cleanUp() {
         apiRateLimiter.clearAll();
         adminSessionRepository.deleteAll();
         adminAccountRepository.deleteAll();

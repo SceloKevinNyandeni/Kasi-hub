@@ -11,6 +11,7 @@ import co.za.kasihub.messaging.dto.MessageDto;
 import co.za.kasihub.messaging.dto.PagedConversationsResponseDto;
 import co.za.kasihub.messaging.dto.PagedMessagesResponseDto;
 import co.za.kasihub.messaging.dto.SendMessageRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.locationtech.jts.geom.Coordinate;
@@ -65,11 +66,7 @@ class MessagingDatabaseIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        messageReceiptRepository.deleteAll();
-        messageRepository.deleteAll();
-        conversationRepository.deleteAll();
-        listingRepository.deleteAll();
-        userRepository.deleteAll();
+        cleanUpDatabase();
 
         customer1 = saveUser("Sipho Dlamini", "sipho.msg@kasihub.co.za", Role.USER);
         customer2 = saveUser("Zanele Mokoena", "zanele.msg@kasihub.co.za", Role.USER);
@@ -78,6 +75,19 @@ class MessagingDatabaseIntegrationTest {
 
         listing1 = saveListing(provider, "Orlando School Transport", Category.SCHOOL_TRANSPORT);
         listing2 = saveListing(provider, "Diepkloof Driving Lessons", Category.DRIVING_SCHOOL);
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanUpDatabase();
+    }
+
+    private void cleanUpDatabase() {
+        messageReceiptRepository.deleteAll();
+        messageRepository.deleteAll();
+        conversationRepository.deleteAll();
+        listingRepository.deleteAll();
+        userRepository.deleteAll();
     }
 
     private User saveUser(String name, String email, Role role) {
