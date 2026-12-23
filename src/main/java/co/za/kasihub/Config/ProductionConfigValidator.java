@@ -60,15 +60,21 @@ public class ProductionConfigValidator {
             }
             for (String origin : origins) {
                 String lowerOrigin = origin.toLowerCase(Locale.ROOT);
-                if ("*".equals(origin)) {
+                if ("*".equals(origin) || origin.contains("*")) {
                     errors.add("CORS_ALLOWED_ORIGINS must not contain wildcard '*'.");
                 } else if (!lowerOrigin.startsWith("https://")) {
                     errors.add("CORS_ALLOWED_ORIGINS entry '" + origin + "' must use https:// in production.");
+                } else if (origin.endsWith("/")) {
+                    errors.add("CORS_ALLOWED_ORIGINS entry '" + origin + "' must not have a trailing slash.");
                 } else if (containsLocalHost(lowerOrigin)) {
                     errors.add("CORS_ALLOWED_ORIGINS entry '" + origin + "' must not reference localhost in production.");
                 }
             }
         }
+
+        validateCookieSecurity("kasihub.user.session.cookie-secure", "kasihub.user.session.cookie-same-site", "USER_SESSION_COOKIE", errors);
+        validateCookieSecurity("kasihub.admin.session.cookie-secure", "kasihub.admin.session.cookie-same-site", "ADMIN_SESSION_COOKIE", errors);
+        validateCookieSecurity("kasihub.csrf.cookie-secure", "kasihub.csrf.cookie-same-site", "CSRF_COOKIE", errors);
 
         String mailHost = requireNonBlank("spring.mail.host", "MAIL_HOST", errors);
         if (mailHost != null && containsLocalHost(mailHost.toLowerCase(Locale.ROOT))) {
@@ -109,6 +115,22 @@ public class ProductionConfigValidator {
             return null;
         }
         return value.trim();
+    }
+
+    private void validateCookieSecurity(String secureProp, String sameSiteProp, String label, List<String> errors) {
+        String secureRaw = environment.getProperty(secureProp);
+        if (secureRaw != null && !"true".equalsIgnoreCase(secureRaw.trim())) {
+            errors.add(label + "_SECURE must be true in production.");
+        }
+        String sameSite = environment.getProperty(sameSiteProp);
+        if (StringUtils.hasText(sameSite)) {
+            String normalized = sameSite.trim();
+            if (!"Strict".equalsIgnoreCase(normalized)
+                    && !"Lax".equalsIgnoreCase(normalized)
+                    && !"None".equalsIgnoreCase(normalized)) {
+                errors.add(label + "_SAME_SITE value '" + sameSite + "' must be Strict, Lax, or None.");
+            }
+        }
     }
 
     private static boolean containsLocalHost(String lowerValue) {

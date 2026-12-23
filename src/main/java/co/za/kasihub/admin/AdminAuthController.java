@@ -31,17 +31,23 @@ public class AdminAuthController {
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
     private final boolean cookieSecure;
     private final String cookieSameSite;
+    private final String cookiePath;
+    private final String cookieDomain;
 
     public AdminAuthController(
             AdminAuthService adminAuthService,
             ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
             @Value("${kasihub.admin.session.cookie-secure:false}") boolean cookieSecure,
-            @Value("${kasihub.admin.session.cookie-same-site:Strict}") String cookieSameSite
+            @Value("${kasihub.admin.session.cookie-same-site:Strict}") String cookieSameSite,
+            @Value("${kasihub.admin.session.cookie-path:/api/admin}") String cookiePath,
+            @Value("${kasihub.admin.session.cookie-domain:}") String cookieDomain
     ) {
         this.adminAuthService = adminAuthService;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Strict" : cookieSameSite.trim();
+        this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? ADMIN_COOKIE_PATH : cookiePath.trim();
+        this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
     }
 
     @GetMapping("/csrf")
@@ -119,13 +125,17 @@ public class AdminAuthController {
     }
 
     private ResponseCookie buildAdminSessionCookie(String value, Duration maxAge) {
-        return ResponseCookie.from(AdminSessionAuthenticationFilter.ADMIN_SESSION_COOKIE_NAME, value)
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(
+                        AdminSessionAuthenticationFilter.ADMIN_SESSION_COOKIE_NAME, value)
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path(ADMIN_COOKIE_PATH)
+                .path(cookiePath)
                 .sameSite(cookieSameSite)
-                .maxAge(maxAge)
-                .build();
+                .maxAge(maxAge);
+        if (cookieDomain != null) {
+            builder.domain(cookieDomain);
+        }
+        return builder.build();
     }
 
     private static String resolveClientIp(HttpServletRequest request) {

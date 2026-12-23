@@ -27,20 +27,26 @@ public class PasswordResetController {
     private final PasswordResetService passwordResetService;
     private final boolean cookieSecure;
     private final String cookieSameSite;
+    private final String cookiePath;
+    private final String cookieDomain;
 
     public PasswordResetController(PasswordResetService passwordResetService) {
-        this(passwordResetService, false, "Lax");
+        this(passwordResetService, false, "Lax", "/", "");
     }
 
     @Autowired
     public PasswordResetController(
             PasswordResetService passwordResetService,
             @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
-            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite
+            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite,
+            @Value("${kasihub.user.session.cookie-path:/}") String cookiePath,
+            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain
     ) {
         this.passwordResetService = passwordResetService;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
+        this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? "/" : cookiePath.trim();
+        this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
     }
 
     @PostMapping("/forgot-password")
@@ -81,14 +87,16 @@ public class PasswordResetController {
         if (session != null) {
             session.invalidate();
         }
-        ResponseCookie expired = ResponseCookie.from("JSESSIONID", "")
+        ResponseCookie.ResponseCookieBuilder expiredBuilder = ResponseCookie.from("JSESSIONID", "")
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path("/")
+                .path(cookiePath)
                 .sameSite(cookieSameSite)
-                .maxAge(0)
-                .build();
-        httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
+                .maxAge(0);
+        if (cookieDomain != null) {
+            expiredBuilder.domain(cookieDomain);
+        }
+        httpResponse.addHeader(HttpHeaders.SET_COOKIE, expiredBuilder.build().toString());
 
         return ResponseEntity.ok(response);
     }

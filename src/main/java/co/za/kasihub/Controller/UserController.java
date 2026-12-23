@@ -46,6 +46,8 @@ public class UserController {
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
     private final boolean cookieSecure;
     private final String cookieSameSite;
+    private final String cookiePath;
+    private final String cookieDomain;
 
     @Autowired
     public UserController(
@@ -53,13 +55,32 @@ public class UserController {
             SecurityContextRepository securityContextRepository,
             ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
             @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
-            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite
+            @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite,
+            @Value("${kasihub.user.session.cookie-path:/}") String cookiePath,
+            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain
     ) {
         this.userService = userService;
         this.securityContextRepository = securityContextRepository;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
+        this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? "/" : cookiePath.trim();
+        this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
+    }
+
+    private ResponseCookie buildSessionCookie(String value, Duration maxAge) {
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from("JSESSIONID", value)
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .path(cookiePath)
+                .sameSite(cookieSameSite);
+        if (cookieDomain != null) {
+            builder.domain(cookieDomain);
+        }
+        if (maxAge != null) {
+            builder.maxAge(maxAge);
+        }
+        return builder.build();
     }
 
     private void establishSession(
@@ -89,15 +110,11 @@ public class UserController {
         session.setMaxInactiveInterval(rememberMe ? REMEMBER_ME_SESSION_SECONDS : STANDARD_SESSION_SECONDS);
         securityContextRepository.saveContext(context, request, response);
 
-        ResponseCookie.ResponseCookieBuilder cookieBuilder = ResponseCookie.from("JSESSIONID", session.getId())
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .path("/")
-                .sameSite(cookieSameSite);
-        if (rememberMe) {
-            cookieBuilder.maxAge(Duration.ofSeconds(REMEMBER_ME_SESSION_SECONDS));
-        }
-        response.addHeader(HttpHeaders.SET_COOKIE, cookieBuilder.build().toString());
+        ResponseCookie sessionCookie = buildSessionCookie(
+                session.getId(),
+                rememberMe ? Duration.ofSeconds(REMEMBER_ME_SESSION_SECONDS) : null
+        );
+        response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie.toString());
     }
 
     // 1. Register a new user via Factory + PasswordEncoder and start an authenticated session
@@ -162,13 +179,7 @@ public class UserController {
         if (session != null) {
             session.invalidate();
         }
-        ResponseCookie expired = ResponseCookie.from("JSESSIONID", "")
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .path("/")
-                .sameSite(cookieSameSite)
-                .maxAge(0)
-                .build();
+        ResponseCookie expired = buildSessionCookie("", Duration.ZERO);
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
         return ResponseEntity.noContent().build();
     }
@@ -224,13 +235,7 @@ public class UserController {
         if (session != null) {
             session.invalidate();
         }
-        ResponseCookie expired = ResponseCookie.from("JSESSIONID", "")
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .path("/")
-                .sameSite(cookieSameSite)
-                .maxAge(0)
-                .build();
+        ResponseCookie expired = buildSessionCookie("", Duration.ZERO);
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
         return ResponseEntity.noContent().build();
     }

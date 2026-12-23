@@ -8,15 +8,19 @@ This document describes how to build, configure, verify, and prepare the **Kasi 
 
 ## 1. Runtime & Build Requirements
 
+### Target Production Architecture
+
+- **Frontend:** React SPA on **Vercel**; **Backend:** Spring Boot on **Google Cloud Run** (`africa-south1`, Johannesburg); **Database:** **Google Cloud SQL for PostgreSQL** (`africa-south1`, PostGIS enabled); **Registry:** **Google Artifact Registry**; **CI/CD Auth:** GitHub Actions **Workload Identity Federation (OIDC)**; **Domain:** Shared custom domain recommended for public beta (illustrative examples: `https://app.kasihub.co.za` + `https://api.kasihub.co.za`).
+
 | Component | Declared / Supported Version | Notes |
 | --- | --- | --- |
 | **Java** | **Java 25 (LTS)** (`eclipse-temurin:25`) | Declared via `<java.version>25</java.version>` in `pom.xml`. |
-| **Spring Boot** | **4.1.1** | Spring Framework 7.0.9, Spring Security 7.1.1, Tomcat 11.0.24. |
-| **Build Tool** | **Maven Wrapper (`./mvnw`)** (Apache Maven 3.9.16) | Included in repository; no global Maven install required. |
-| **PostgreSQL Driver** | `org.postgresql:postgresql:42.7.13` + `com.google.cloud.sql:postgres-socket-factory:1.31.2` | Standard JDBC driver + Google Cloud SQL Socket Factory for Cloud Run Unix socket connectivity. |
-| **Database Engine** | PostgreSQL 16–18 with **PostGIS** extension | PostGIS (`ST_DWithin`, `ST_Distance`, `GEOMETRY(Point, 4326)`) is required by `V1` and `ListingRepository`. |
-| **Flyway** | `12.4.0` (`flyway-core` + `flyway-database-postgresql`) | Schema migrations `V1`–`V7`. |
-| **Hibernate ORM / Spatial** | `7.4.5.Final` | Production uses `ddl-auto=validate` only. |
+| **Spring Boot** | **4.2.1** | Managed via `spring-boot-starter-parent` in `pom.xml`. |
+| **Build Tool** | **Maven Wrapper (`./mvnw`) 3.10.3** | Configured in `.mvn/wrapper/maven-wrapper.properties` (no global Maven install required). |
+| **PostgreSQL Driver** | `org.postgresql:postgresql` (Spring Boot BOM) + `com.google.cloud.sql:postgres-socket-factory:1.31.3` | Standard JDBC driver + Google Cloud SQL Socket Factory (Private IP, Admin API Socket Factory, and Cloud Run Unix socket). |
+| **Database Engine** | PostgreSQL with **PostGIS** extension | PostGIS (`ST_DWithin`, `ST_Distance`, `GEOMETRY(Point, 4326)`) is required by `V1` and `ListingRepository`. |
+| **Flyway** | `flyway-core` + `flyway-database-postgresql` (Spring Boot BOM) | `beforeMigrate.sql` callback + schema migrations `V1`–`V7`. |
+| **Hibernate ORM / Spatial** | `hibernate-spatial` (Spring Boot BOM) | Production uses `ddl-auto=validate` only. |
 
 ---
 
@@ -41,7 +45,7 @@ The packaged executable JAR is created at `target/kasiHub-0.0.1-SNAPSHOT.jar`.
 The multi-stage `Dockerfile` builds with `eclipse-temurin:25-jdk-alpine` and runs as a non-root user (`appuser`) on `eclipse-temurin:25-jre-alpine`:
 
 ```bash
-docker build -t kasihub-backend:prod .
+docker build --platform linux/amd64 -t kasihub-backend:prod .
 ```
 
 ### Run locally with production profile (verification against a test PostgreSQL instance)
@@ -77,7 +81,7 @@ docker run --rm -p 8080:8080 \
 | Flyway baseline | `baseline-on-migrate=true` | `baseline-on-migrate=${FLYWAY_BASELINE_ON_MIGRATE:false}` |
 | HikariCP pool | `max=10`, `minIdle=2` | `max=5`, `minIdle=1` (overridable via `DB_POOL_MAX_SIZE` / `DB_POOL_MIN_IDLE`) |
 | CORS origins | `http://localhost:5173,http://127.0.0.1:5173` | **Required `CORS_ALLOWED_ORIGINS`** (HTTPS only, no `*`, no `localhost`) |
-| Session cookies | `Secure=false`, User `SameSite=Lax`, Admin `SameSite=Strict` | `Secure=true`, configurable `SameSite` (`Lax`/`Strict` for same-site domain, `None` for cross-site Vercel -> Cloud Run) |
+| Session cookies | `Secure=false`, User `SameSite=Lax`, Admin `SameSite=Strict` | `Secure=true`, host-only by default (no `Domain=`), configurable `SameSite`/`Path`/optional `Domain` across user, CSRF, and admin cookies |
 | Email (SMTP) | Mailpit (`localhost:1025`, auth/TLS off, `noreply@kasihub.local`) | **Required `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`** (`STARTTLS` required, `.local` and `localhost` rejected) |
 | Logging | Human-readable console with `X-Request-Id` MDC | Structured JSON (`logstash` format) to stdout/stderr for Google Cloud Logging |
 | Actuator endpoints | `health,info` on port `8080` | `health` only on `$PORT` (`prometheus` denied on public port) |
@@ -87,7 +91,7 @@ docker run --rm -p 8080:8080 \
 
 Under `SPRING_PROFILES_ACTIVE=prod`:
 1. Unset placeholders (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CORS_ALLOWED_ORIGINS`, `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`) cause immediate startup failure.
-2. `ProductionConfigValidator` additionally fails startup with a consolidated error report if any required variable is blank, if `DB_URL` or `MAIL_HOST` targets `localhost`/`127.0.0.1`, if `CORS_ALLOWED_ORIGINS` is non-HTTPS or `*`, if `MAIL_FROM` ends in `.local`, or if `ddl-auto` is unsafe.
+2. `ProductionConfigValidator` additionally fails startup with a consolidated error report if any required variable is blank, if `DB_URL` or `MAIL_HOST` targets `localhost`/`127.0.0.1`, if `CORS_ALLOWED_ORIGINS` is non-HTTPS, contains `*`, or ends with `/`, if `MAIL_FROM` ends in `.local`, if cookie `Secure` flags are not `true` or `SameSite` is invalid, or if `ddl-auto` is unsafe.
 
 ---
 
@@ -113,6 +117,8 @@ Supply these via Cloud Run `--set-env-vars` (or Terraform/Cloud Run YAML):
 | --- | --- | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | **Yes** | *(none)* | `prod` | Activates production profile and `ProductionConfigValidator`. |
 | `PORT` | Injected by Cloud Run | `8080` | `8080` | HTTP port bound by Spring Boot (`server.port=${PORT:8080}`). |
+| `SHUTDOWN_TIMEOUT` | Optional | `8s` | `8s` | Graceful shutdown drain window (keep `< 10s` for Cloud Run `SIGTERM`). |
+| `TOMCAT_CONNECTION_TIMEOUT` | Optional | `20s` | `20s` | Embedded Tomcat HTTP connection timeout. |
 | `DB_URL` | **Yes** | *(none)* | `jdbc:postgresql://<PRIVATE_IP>:5432/kasi_hub?sslmode=require` | Full PostgreSQL JDBC URL (see Section 5 for Cloud SQL options). |
 | `DB_USERNAME` | **Yes** | *(none)* | `kasihub_app` | PostgreSQL runtime username. |
 | `FLYWAY_DB_USERNAME` | Optional | `${DB_USERNAME}` | `kasihub_migrator` | Optional dedicated DDL role for Flyway migrations. |
@@ -120,20 +126,45 @@ Supply these via Cloud Run `--set-env-vars` (or Terraform/Cloud Run YAML):
 | `FLYWAY_BASELINE_ON_MIGRATE` | Optional | `false` | `false` | Keep `false` in production; only enable deliberately if baselining a legacy DB. |
 | `DB_POOL_MAX_SIZE` | Optional | `5` | `5` | HikariCP max connections per Cloud Run instance. |
 | `DB_POOL_MIN_IDLE` | Optional | `1` | `1` | HikariCP minimum idle connections per instance. |
-| `CORS_ALLOWED_ORIGINS` | **Yes** | *(none)* | `https://<app-name>.vercel.app` | Comma-separated HTTPS frontend origin(s) for REST & WebSocket CORS. |
-| `USER_SESSION_COOKIE_SAME_SITE` | Conditional | `Lax` | `None` (cross-site) or `Lax` (custom domain) | `SameSite` attribute on `JSESSIONID` and `XSRF-TOKEN` cookies. |
-| `ADMIN_SESSION_COOKIE_SAME_SITE` | Conditional | `Strict` | `None` (cross-site) or `Strict` (custom domain) | `SameSite` attribute on `KASIHUB_ADMIN_SESSION` cookie. |
+| `DB_CONNECTION_TIMEOUT_MS` | Optional | `10000` | `10000` | HikariCP connection acquisition timeout (ms). |
+| `DB_IDLE_TIMEOUT_MS` | Optional | `180000` | `180000` | HikariCP idle connection timeout (ms). |
+| `DB_MAX_LIFETIME_MS` | Optional | `600000` | `600000` | HikariCP max connection lifetime (ms). |
+| `DB_KEEPALIVE_TIME_MS` | Optional | `120000` | `120000` | HikariCP keepalive interval (ms). |
+| `CORS_ALLOWED_ORIGINS` | **Yes** | *(none)* | `https://app.<your-domain>` | Comma-separated exact HTTPS frontend origin(s) for REST & WebSocket CORS (no `*`, no trailing `/`). |
+| `USER_SESSION_COOKIE_SAME_SITE` | Optional | `Lax` | `Lax` (shared domain) | `SameSite` attribute on `JSESSIONID` (and default for `XSRF-TOKEN`). |
+| `USER_SESSION_COOKIE_PATH` | Optional | `/` | `/` | Cookie `Path` on `JSESSIONID`. |
+| `USER_SESSION_COOKIE_DOMAIN` | Optional | *(empty)* | *(leave unset)* | Optional `Domain` on `JSESSIONID`; leave unset for host-only API cookies. |
+| `CSRF_COOKIE_SAME_SITE` | Optional | `${USER_SESSION_COOKIE_SAME_SITE:Lax}` | `Lax` | `SameSite` attribute on `XSRF-TOKEN`. |
+| `CSRF_COOKIE_PATH` | Optional | `/` | `/` | Cookie `Path` on `XSRF-TOKEN`. |
+| `CSRF_COOKIE_DOMAIN` | Optional | *(empty)* | *(leave unset)* | Optional `Domain` on `XSRF-TOKEN`; leave unset unless explicitly required. |
+| `ADMIN_SESSION_COOKIE_SAME_SITE` | Optional | `Strict` | `Strict` (shared domain) | `SameSite` attribute on `KASIHUB_ADMIN_SESSION` cookie. |
+| `ADMIN_SESSION_COOKIE_PATH` | Optional | `/api/admin` | `/api/admin` | Scoped `Path` on `KASIHUB_ADMIN_SESSION`. |
+| `ADMIN_SESSION_COOKIE_DOMAIN` | Optional | *(empty)* | *(leave unset)* | Optional `Domain` on `KASIHUB_ADMIN_SESSION`; leave unset for host-only cookies. |
 | `MAIL_HOST` | **Yes** | *(none)* | `smtp.resend.com` | Production SMTP host (never `localhost`). |
 | `MAIL_PORT` | Optional | `587` | `587` | Production SMTP port. |
+| `MAIL_SMTP_AUTH` | Optional | `true` | `true` | Enables SMTP authentication. |
+| `MAIL_SMTP_STARTTLS` | Optional | `true` | `true` | Enables SMTP `STARTTLS`. |
+| `MAIL_SMTP_STARTTLS_REQUIRED` | Optional | `true` | `true` | Requires `STARTTLS` upgrade. |
 | `MAIL_USERNAME` | **Yes** (when auth=true) | *(none)* | `resend` | Production SMTP username. |
 | `MAIL_FROM` | **Yes** | *(none)* | `noreply@<your-verified-domain>` | Verified sender address (never `.local`). |
 | `MAIL_FROM_NAME` | Optional | `Kasi Hub` | `Kasi Hub` | Sender display name. |
+| `GEOCODING_BASE_URL` | Optional | `https://nominatim.openstreetmap.org` | `https://<geocoder-host>` | Geocoding provider base URL. |
 | `GEOCODING_USER_AGENT` | Recommended | `KasiHub/1.0 (co.za.kasihub)` | `KasiHub/1.0 (ops@<your-domain>)` | Nominatim-compliant User-Agent identifying your contact email. |
+| `GEOCODING_COUNTRY_CODE` | Optional | `za` | `za` | ISO-3166 country code bias for street search. |
+| `ROUTING_PROVIDER` | Optional | `openrouteservice` | `openrouteservice` | Driving route provider identifier. |
+| `ROUTING_BASE_URL` | Optional | `https://api.openrouteservice.org` | `https://api.openrouteservice.org` | Driving route API base URL (rejects `router.project-osrm.org`). |
+| `ROUTING_TIMEOUT_MS` | Optional | `5000` | `5000` | Outbound driving route HTTP timeout (ms; clamped `1000`–`15000`). |
+| `ACTUATOR_ENDPOINTS_INCLUDE` | Optional | `health` | `health` | Actuator web exposure on `$PORT` (keep `health` only on Cloud Run). |
 | `ADMIN_SESSION_TTL_MINUTES` | Optional | `480` | `480` | Admin session lifetime in minutes. |
 | `KASIHUB_ADMIN_BOOTSTRAP_ENABLED` | Optional | `false` | `false` | Keep `false` at all times except during a one-time initial Super Admin bootstrap. |
 | `KASIHUB_ADMIN_EMAIL` | Bootstrap only | *(empty)* | `admin@<your-domain>` | One-time Super Admin email. |
 | `KASIHUB_ADMIN_FULL_NAME` | Bootstrap only | *(empty)* | `Platform Administrator` | One-time Super Admin display name. |
 | `KASIHUB_ADMIN_LEVEL` | Bootstrap only | `SUPER_ADMIN` | `SUPER_ADMIN` | One-time admin role level. |
+
+### C. GitHub Actions CI/CD Variables & Frontend Public Configuration
+
+- **GitHub Actions Variables** (Repository / Environment `staging` & `production`): `GCP_DEPLOY_ENABLED` (repository variable; set `true` only once GCP is provisioned), `GCP_PROJECT_ID`, `GCP_REGION` (`africa-south1`), `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `ARTIFACT_REGISTRY_REPOSITORY`, `IMAGE_NAME` (`kasihub-backend`), `CLOUD_RUN_SERVICE`, `STAGING_API_BASE_URL`, `PROD_API_BASE_URL`.
+- **Frontend public variables (Vercel `VITE_*`):** Only public values (`VITE_API_BASE_URL`, optional `VITE_TELEMETRY_ENDPOINT`). **Never** put `DB_PASSWORD`, `MAIL_PASSWORD`, `ROUTING_API_KEY`, admin credentials, or GCP credentials in frontend-exposed variables.
 
 ---
 
@@ -141,30 +172,52 @@ Supply these via Cloud Run `--set-env-vars` (or Terraform/Cloud Run YAML):
 
 ### Supported Connectivity Approaches
 
-Because `application-prod.properties` reads the full `DB_URL`, Kasi Hub supports both recommended Cloud Run → Cloud SQL connectivity patterns:
+Because `application-prod.properties` reads the full `DB_URL`, Kasi Hub supports all three Cloud Run → Cloud SQL connectivity patterns (do not conflate Admin API Socket Factory with a Cloud Run-mounted Unix socket):
 
-1. **Option A — Private IP via Direct VPC Egress (works immediately with existing `pom.xml`, no extra JAR required)**
+1. **Option A — Private IP via Direct VPC Egress (Standard JDBC, no Socket Factory)**
    - Provision Cloud SQL for PostgreSQL in `africa-south1` with Private IP on a VPC network and attach Cloud Run with Direct VPC Egress (`--network`, `--subnet`, `--vpc-egress=private-ranges-only`).
-   - Enforce TLS on the Cloud SQL instance (`sslmode=require` or `sslmode=verify-full`).
+   - Enforce TLS on the Cloud SQL instance: `sslmode=require` encrypts traffic without CA verification; `sslmode=verify-full` verifies the Cloud SQL Server CA and **requires** mounting the CA file and adding `&sslrootcert=/path/to/server-ca.pem`.
    - Set:
      ```text
      DB_URL=jdbc:postgresql://<CLOUD_SQL_PRIVATE_IP>:5432/kasi_hub?sslmode=require
      ```
-2. **Option B — Cloud Run Built-in Cloud SQL Auth Proxy Unix Socket (recommended if avoiding VPC setup; ready out of the box)**
-   - Attach Cloud SQL to Cloud Run via `--add-cloudsql-instances=<PROJECT_ID>:africa-south1:<INSTANCE_NAME>` (which mounts `/cloudsql/<INSTANCE_CONNECTION_NAME>` and encrypts traffic automatically via IAM-authenticated Cloud SQL Auth Proxy).
-   - `com.google.cloud.sql:postgres-socket-factory:1.31.2` is included in `pom.xml`, so Cloud Run Unix socket connectivity works immediately with no extra dependencies.
+2. **Option B — Cloud SQL Java Socket Factory via Cloud SQL Admin API**
+   - Uses `com.google.cloud.sql.postgres.SocketFactory` (`postgres-socket-factory:1.31.3`) to fetch ephemeral mTLS credentials from the Cloud SQL Admin API directly (no `--add-cloudsql-instances` mount required).
+   - **Prerequisites:** Enable `sqladmin.googleapis.com` and grant the Cloud Run runtime Service Account **`roles/cloudsql.client`**. For Private-IP-only Cloud SQL, also attach Direct VPC Egress (`--vpc-egress=private-ranges-only`) and append `&ipTypes=PRIVATE`.
    - Set:
      ```text
      DB_URL=jdbc:postgresql:///kasi_hub?cloudSqlInstance=<PROJECT_ID>:africa-south1:<INSTANCE_NAME>&socketFactory=com.google.cloud.sql.postgres.SocketFactory
      ```
+3. **Option C — Cloud Run-Mounted Unix Socket (`--add-cloudsql-instances`)**
+   - Attach Cloud SQL to Cloud Run via `--add-cloudsql-instances=<PROJECT_ID>:africa-south1:<INSTANCE_NAME>`, which mounts `/cloudsql/<PROJECT_ID>:africa-south1:<INSTANCE_NAME>`.
+   - **Prerequisites:** Enable `sqladmin.googleapis.com`, grant the Cloud Run runtime Service Account **`roles/cloudsql.client`**, and pass `unixSocketPath` explicitly so `postgres-socket-factory` connects through the mounted Unix socket directly:
+   - Set:
+     ```text
+     DB_URL=jdbc:postgresql:///kasi_hub?cloudSqlInstance=<PROJECT_ID>:africa-south1:<INSTANCE_NAME>&socketFactory=com.google.cloud.sql.postgres.SocketFactory&unixSocketPath=/cloudsql/<PROJECT_ID>:africa-south1:<INSTANCE_NAME>
+     ```
 
-### PostGIS Extension Prerequisite
+### PostGIS Extension & Least-Privilege Roles (Future Cloud SQL Setup Only)
 
 `V1__create_listings_table.sql` executes `CREATE EXTENSION IF NOT EXISTS postgis;` and uses `GEOMETRY(Point, 4326)` and `location::geography` GiST indexes.
 - Cloud SQL for PostgreSQL natively supports PostGIS.
-- Before running least-privilege runtime or Flyway roles, connect once as the `postgres` (`cloudsqlsuperuser`) admin user on the target database and run:
+- Before running least-privilege runtime or Flyway roles, connect once as `postgres` (`cloudsqlsuperuser`) on the target Cloud SQL database and run:
   ```sql
+  -- FUTURE CLOUD SQL SETUP ONLY (never run against local dev DB)
   CREATE EXTENSION IF NOT EXISTS postgis;
+
+  CREATE ROLE kasihub_migrator LOGIN PASSWORD '<MIGRATOR_PASSWORD>';
+  CREATE ROLE kasihub_app      LOGIN PASSWORD '<APP_PASSWORD>';
+
+  GRANT USAGE, CREATE ON SCHEMA public TO kasihub_migrator;
+  GRANT USAGE ON SCHEMA public TO kasihub_app;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO kasihub_app;
+  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO kasihub_app;
+  GRANT SELECT ON TABLE public.spatial_ref_sys TO kasihub_app;
+
+  ALTER DEFAULT PRIVILEGES FOR ROLE kasihub_migrator IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kasihub_app;
+  ALTER DEFAULT PRIVILEGES FOR ROLE kasihub_migrator IN SCHEMA public
+    GRANT USAGE, SELECT ON SEQUENCES TO kasihub_app;
   ```
 
 ### Connection-Pool Sizing
@@ -180,7 +233,7 @@ Because `application-prod.properties` reads the full `DB_URL`, Kasi Hub supports
 
 | Version | File | Summary |
 | --- | --- | --- |
-| *(callback)* | `beforeMigrate.sql` | Idempotent `to_regclass('public.users')` guard that creates the baseline `users` table on fresh/empty databases before `V1` runs (no-op on existing DBs; zero DDL when `users` exists). |
+| *(callback)* | `beforeMigrate.sql` | Idempotent `current_schema()` / `to_regclass(format('%I.users', target_schema))` guard that creates the baseline `users` table on fresh/empty databases before `V1` runs (no-op on existing DBs; zero DDL when `users` exists). |
 | `V1` | `V1__create_listings_table.sql` | Enables `postgis`, creates `listings` (FK -> `users.user_id`) and GiST/B-tree indexes. |
 | `V2` | `V2__create_password_reset_requests_table.sql` | Creates `password_reset_requests` (FK -> `users.user_id`) and indexes. |
 | `V3` | `V3__create_admin_portal_tables.sql` | Creates `admin_accounts` and `admin_sessions` tables and indexes. |
@@ -193,12 +246,13 @@ Because `application-prod.properties` reads the full `DB_URL`, Kasi Hub supports
 
 1. **Fresh vs. existing database compatibility (`beforeMigrate.sql`):**
    - Historical migrations `V1`–`V7` assumed `users` already existed (originally created by Hibernate `ddl-auto=update`).
-   - Rather than modifying `V1`–`V7` (which would break Flyway checksums on existing databases), `beforeMigrate.sql` safely creates `users` only when `to_regclass('public.users') IS NULL`.
+   - Rather than modifying `V1`–`V7` (which would break Flyway checksums on existing databases), `beforeMigrate.sql` safely creates `users` only when `to_regclass(format('%I.users', current_schema())) IS NULL`.
    - **Fresh/empty Cloud SQL databases** bootstrap cleanly from `beforeMigrate.sql` → `V1`–`V7` with `FLYWAY_BASELINE_ON_MIGRATE=false`.
    - **Restored `pg_dump` databases** skip `users` creation automatically (no DDL executed, safe for least-privilege roles) and validate `V1`–`V7`.
-2. **Production DDL safety:**
+2. **Production DDL safety & `user_role` ordinal risk:**
    - `spring.jpa.hibernate.ddl-auto=validate` is enforced in `application-prod.properties`. Hibernate will never alter tables automatically in production.
    - `spring.flyway.baseline-on-migrate` defaults to `false` in `prod`.
+   - `User.userRole` uses `@Enumerated(EnumType.ORDINAL)` (`ADMIN=0`, `USER=1`, `SERVICE_PROVIDER=2`). Never reorder or insert before existing `Role` enum constants; migrate to `EnumType.STRING` in a future expand-and-contract migration if needed.
 
 ### Recommended Local-to-Cloud-SQL Migration Procedure (Future Phase)
 
@@ -213,17 +267,23 @@ Because `application-prod.properties` reads the full `DB_URL`, Kasi Hub supports
      --file="kasi_hub_pre_cloudsql_$(date -u +%Y%m%dT%H%M%SZ).dump"
    pg_restore --list kasi_hub_pre_cloudsql_*.dump | head -n 40
    ```
-   *(Or use `ops/scripts/backup-postgres.sh`, which also writes a `.sha256` checksum.)*
+   *(Or use `ops/scripts/backup-postgres.sh`, which uses `--no-owner --no-privileges`, writes `.sha256` and `.meta` PostgreSQL version metadata, verifies with `pg_restore --list`, and optionally uploads to GCS via `BACKUP_GCS_URI` / `gcloud storage`.)*
+   - **PostgreSQL major-version compatibility warning:** Local development runs PostgreSQL 18. Do not assume a PG 18 `pg_dump` restores cleanly into Cloud SQL PG 16 or 17 (`pg_dump` 18 can emit PG 18-only directives). Match the Cloud SQL major version or dump using client tools matching the target version, and run `DRY_RUN=true ./ops/scripts/restore-postgres.sh <file>.dump` first.
 3. **Prepare target Cloud SQL database (`africa-south1`):**
    - Create database `kasi_hub` and dedicated least-privilege runtime role (`kasihub_app`) + optional migration role (`kasihub_migrator`).
    - Connect as `postgres` and run `CREATE EXTENSION IF NOT EXISTS postgis;`.
-4. **Restore backup into Cloud SQL (for data migration):**
+4. **Restore backup into a fresh Cloud SQL database (for data migration):**
+   - **Never default to `pg_restore --clean --if-exists` on Cloud SQL:** Cloud SQL's `postgres` (`cloudsqlsuperuser`) can fail attempting to drop/recreate PostGIS extension objects or `spatial_ref_sys`. Use `ops/scripts/restore-postgres.sh`, which filters PostGIS/plpgsql extension DDL and `spatial_ref_sys` rows from the TOC (`--use-list`), requires explicit confirmation for non-empty targets, and never defaults to `--clean`:
    ```bash
-   pg_restore --no-owner --no-privileges --clean --if-exists \
-     --host=<CLOUD_SQL_HOST> --port=5432 --username=postgres --dbname=kasi_hub \
-     kasi_hub_pre_cloudsql_<timestamp>.dump
+   # Dry-run inspection first (no DB changes)
+   DRY_RUN=true DB_HOST=<CLOUD_SQL_HOST> DB_USERNAME=postgres TARGET_DB_NAME=kasi_hub \
+     ./ops/scripts/restore-postgres.sh ./backups/<file>.dump
+
+   # Safe restore into fresh Cloud SQL database
+   DB_HOST=<CLOUD_SQL_HOST> DB_USERNAME=postgres TARGET_DB_NAME=kasi_hub \
+     ./ops/scripts/restore-postgres.sh ./backups/<file>.dump
    ```
-   Grant table/sequence/schema privileges to `kasihub_app` (and DDL ownership/privileges to `kasihub_migrator` if split).
+   Then apply the least-privilege role `GRANT` statements from Section 5.
 5. **Verify Flyway & Hibernate validation:**
    - Start a single verification instance with `SPRING_PROFILES_ACTIVE=prod` and confirm Flyway reports schema at `V7` (no checksum mismatch) and Hibernate `ddl-auto=validate` succeeds.
 
@@ -252,15 +312,35 @@ Recommended Cloud Run probe configuration:
 - **Logging:** Structured JSON (`logging.structured.format.console=logstash`) written to stdout/stderr, including `X-Request-Id` MDC correlation IDs for Google Cloud Logging.
 - **Filesystem & uploads:** The backend performs no file uploads or local persistent disk writes (avatars use static `AvatarCatalog` identifiers). Ephemeral container storage is only used by embedded Tomcat temporary work directories.
 
-### CORS & Cross-Site Cookies (Vercel Frontend → Cloud Run Backend)
+### CORS, Cookies & Shared Custom Domain (Vercel Frontend → Cloud Run Backend)
 
-- Set `CORS_ALLOWED_ORIGINS` to the exact deployed Vercel HTTPS origin(s) (e.g., `https://<project>.vercel.app`), comma-separated if multiple origins are needed. Never include trailing slashes or `*`.
-- **Important until a custom domain is configured:**
-  - When the frontend runs on `https://<app>.vercel.app` and the backend runs on `https://<service>.run.app`, browsers classify requests as **cross-site**.
-  - Cookies with `SameSite=Lax` or `SameSite=Strict` are **not sent** cross-site!
-  - Either:
-    1. Set `USER_SESSION_COOKIE_SAME_SITE=None` and `ADMIN_SESSION_COOKIE_SAME_SITE=None` (both cookies already enforce `Secure=true` in `prod`, which browsers require for `SameSite=None`), **or**
-    2. Proxy `/api/*` and `/ws` through Vercel rewrites or configure a shared custom domain (e.g., `kasihub.co.za` + `api.kasihub.co.za`), after which you can restore `Lax` / `Strict`.
+- **Recommended public-beta architecture:** Use a shared custom domain (illustrative example: `https://app.kasihub.co.za` on Vercel + `https://api.kasihub.co.za` on Cloud Run) with host-only API cookies (leave `*_COOKIE_DOMAIN` unset), `Secure=true`, `SameSite=Lax` (`JSESSIONID`, `XSRF-TOKEN`), `SameSite=Strict` (`KASIHUB_ADMIN_SESSION`), and `CORS_ALLOWED_ORIGINS=https://app.<your-domain>` (exact HTTPS origin, no trailing slash, no `*`).
+- **Temporary separate domains (`*.vercel.app` → `*.run.app`) & third-party cookie restrictions:**
+  - `vercel.app` and `run.app` are separate registrable domains (cross-site). Setting `SameSite=None; Secure` does **not** guarantee compatibility: **Safari/iOS WebKit, macOS Safari (ITP), Brave, Firefox Strict ETP, and Chrome Incognito block third-party cookies by default**, breaking both session cookies (`JSESSIONID`, `KASIHUB_ADMIN_SESSION`) and `CookieCsrfTokenRepository` (`XSRF-TOKEN` → `403 Forbidden` on login/register/mutations).
+  - **REST proxy vs. WebSockets:** Vercel rewrites can proxy `/api/*` REST calls as a temporary same-origin workaround, **but Vercel rewrites do NOT proxy persistent WebSocket connections (`/ws`)**. Configure a shared custom domain to support both REST cookies/CSRF and `/ws` cleanly across all browsers.
+- **WebSocket endpoint & recovery (`/ws`):** Production URL `wss://api.<your-domain>/ws`; authenticated via `HttpSessionHandshakeInterceptor` (`JSESSIONID` cookie; rejects unauthenticated upgrades with `401`) and `StompAuthChannelInterceptor`. On Cloud Run disconnect/timeout, clients must reconnect STOMP, re-subscribe to `/user/queue/{messages,receipts,unread,typing}`, and backfill via `GET /api/v1/messages/conversations/{id}/messages?after=...` and `/unread-count`.
+- **Manual browser testing required before public beta:** Verify login, CSRF mutations, session persistence, admin login, and `/ws` live messaging on **Chrome**, **Safari/macOS**, **Safari/iOS**, and **Firefox** against the deployed shared custom domain.
+
+### External Services, Outbound Egress & Illustrative Cloud Run Command
+
+- **Outbound dependencies:** Production SMTP (`MAIL_HOST`:`MAIL_PORT`), Geocoding (`GEOCODING_BASE_URL`, 5s/6s timeouts), and OpenRouteService (`ROUTING_BASE_URL`, `ROUTING_API_KEY`, 5s timeout).
+- **VPC egress warning:** When attaching Cloud Run to a VPC, use `--vpc-egress=private-ranges-only` so internet egress continues normally. Do **not** set `--vpc-egress=all-traffic` without provisioning Cloud Router + Cloud NAT in `africa-south1`.
+- **Illustrative future Cloud Run deployment command (placeholder values — do not execute in Phase 2):**
+  ```bash
+  gcloud run deploy <CLOUD_RUN_SERVICE> \
+    --project="<GCP_PROJECT_ID>" \
+    --region="africa-south1" \
+    --image="africa-south1-docker.pkg.dev/<GCP_PROJECT_ID>/<ARTIFACT_REGISTRY_REPO>/kasihub-backend@sha256:<IMMUTABLE_DIGEST>" \
+    --service-account="<RUNTIME_SA>@<GCP_PROJECT_ID>.iam.gserviceaccount.com" \
+    --port="8080" \
+    --min-instances="1" \
+    --max-instances="1" \
+    --session-affinity \
+    --timeout="3600" \
+    --add-cloudsql-instances="<GCP_PROJECT_ID>:africa-south1:<CLOUD_SQL_INSTANCE>" \
+    --set-env-vars="SPRING_PROFILES_ACTIVE=prod,DB_URL=jdbc:postgresql:///kasi_hub?cloudSqlInstance=<GCP_PROJECT_ID>:africa-south1:<CLOUD_SQL_INSTANCE>&socketFactory=com.google.cloud.sql.postgres.SocketFactory&unixSocketPath=/cloudsql/<GCP_PROJECT_ID>:africa-south1:<CLOUD_SQL_INSTANCE>,DB_USERNAME=kasihub_app,CORS_ALLOWED_ORIGINS=https://app.<YOUR_DOMAIN>,USER_SESSION_COOKIE_SAME_SITE=Lax,ADMIN_SESSION_COOKIE_SAME_SITE=Strict,MAIL_HOST=smtp.<PROVIDER>.com,MAIL_PORT=587,MAIL_USERNAME=<SMTP_USER>,MAIL_FROM=noreply@<YOUR_DOMAIN>,GEOCODING_USER_AGENT=KasiHub/1.0 (ops@<YOUR_DOMAIN>)" \
+    --set-secrets="DB_PASSWORD=<DB_PASSWORD_SECRET>:latest,MAIL_PASSWORD=<MAIL_PASSWORD_SECRET>:latest,ROUTING_API_KEY=<ORS_API_KEY_SECRET>:latest"
+  ```
 
 ---
 
@@ -278,6 +358,9 @@ When automating deployments to Google Cloud Run in a future phase:
    - **Do not** generate or store long-lived JSON service-account keys in GitHub Secrets.
 3. **Runtime application secrets stay in Google Cloud Secret Manager:**
    - Grant the Cloud Run runtime Service Account `roles/secretmanager.secretAccessor` only on the specific secrets it needs (`DB_PASSWORD`, `MAIL_PASSWORD`, `ROUTING_API_KEY`, etc.) and reference them in Cloud Run deployment flags (`--set-secrets`).
+4. **Controlled CD workflow (`.github/workflows/cd-release.yml`):**
+   - Triggers **only** on manual `workflow_dispatch` (`staging` / `production`) or version tags (`v*.*.*`), never on ordinary branch pushes (`security-ci.yml` handles CI).
+   - Runs `verify-and-build` (`./mvnw -B clean package` + `docker build --platform linux/amd64`) independently of GCP credentials; deployment jobs (`deploy-staging`, `deploy-production`) require `vars.GCP_DEPLOY_ENABLED == 'true'`, OIDC `id-token: write`, GitHub Environment approvals, Artifact Registry push, and immutable digest deployment via `google-github-actions/deploy-cloudrun@v2`.
 
 ---
 

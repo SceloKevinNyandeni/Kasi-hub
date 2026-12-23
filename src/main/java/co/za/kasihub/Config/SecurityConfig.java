@@ -52,13 +52,17 @@ public class SecurityConfig {
     private final List<String> allowedOrigins;
     private final boolean csrfCookieSecure;
     private final String csrfCookieSameSite;
+    private final String csrfCookiePath;
+    private final String csrfCookieDomain;
     private final int serverPort;
     private final int managementPort;
 
     public SecurityConfig(
             @Value("${kasihub.cors.allowed-origins:http://localhost:5173,http://127.0.0.1:5173}") String allowedOriginsCsv,
-            @Value("${kasihub.user.session.cookie-secure:false}") boolean csrfCookieSecure,
-            @Value("${kasihub.user.session.cookie-same-site:Lax}") String csrfCookieSameSite,
+            @Value("${kasihub.csrf.cookie-secure:${kasihub.user.session.cookie-secure:false}}") boolean csrfCookieSecure,
+            @Value("${kasihub.csrf.cookie-same-site:${kasihub.user.session.cookie-same-site:Lax}}") String csrfCookieSameSite,
+            @Value("${kasihub.csrf.cookie-path:/}") String csrfCookiePath,
+            @Value("${kasihub.csrf.cookie-domain:}") String csrfCookieDomain,
             @Value("${server.port:8080}") int serverPort,
             @Value("${management.server.port:${server.port:8080}}") int managementPort
     ) {
@@ -68,6 +72,8 @@ public class SecurityConfig {
                 .toList();
         this.csrfCookieSecure = csrfCookieSecure;
         this.csrfCookieSameSite = StringUtils.hasText(csrfCookieSameSite) ? csrfCookieSameSite.trim() : "Lax";
+        this.csrfCookiePath = StringUtils.hasText(csrfCookiePath) ? csrfCookiePath.trim() : "/";
+        this.csrfCookieDomain = StringUtils.hasText(csrfCookieDomain) ? csrfCookieDomain.trim() : null;
         this.serverPort = serverPort;
         this.managementPort = managementPort;
     }
@@ -98,11 +104,14 @@ public class SecurityConfig {
 
     private CookieCsrfTokenRepository createCsrfTokenRepository() {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookiePath("/");
-        repository.setCookieCustomizer(builder -> builder
-                .sameSite(csrfCookieSameSite)
-                .secure(csrfCookieSecure)
-        );
+        repository.setCookiePath(csrfCookiePath);
+        repository.setCookieCustomizer(builder -> {
+            builder.sameSite(csrfCookieSameSite)
+                    .secure(csrfCookieSecure);
+            if (csrfCookieDomain != null) {
+                builder.domain(csrfCookieDomain);
+            }
+        });
         return repository;
     }
 

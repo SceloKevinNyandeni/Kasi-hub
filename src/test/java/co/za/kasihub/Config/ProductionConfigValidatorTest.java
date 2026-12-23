@@ -75,4 +75,23 @@ class ProductionConfigValidatorTest {
                 .hasMessageContaining("MAIL_HOST must not point to localhost")
                 .hasMessageContaining(".local");
     }
+
+    @Test
+    void validate_rejectsTrailingSlashWildcardCorsAndInsecureCookieSettings() {
+        MockEnvironment env = validProdEnvironment();
+        env.setProperty("kasihub.cors.allowed-origins", "https://app.kasihub.co.za/,https://*.vercel.app");
+        env.setProperty("kasihub.user.session.cookie-secure", "false");
+        env.setProperty("kasihub.user.session.cookie-same-site", "InvalidMode");
+        env.setProperty("kasihub.admin.session.cookie-secure", "false");
+
+        ProductionConfigValidator validator = new ProductionConfigValidator(env);
+
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("trailing slash")
+                .hasMessageContaining("wildcard")
+                .hasMessageContaining("USER_SESSION_COOKIE_SECURE")
+                .hasMessageContaining("USER_SESSION_COOKIE_SAME_SITE")
+                .hasMessageContaining("ADMIN_SESSION_COOKIE_SECURE");
+    }
 }
