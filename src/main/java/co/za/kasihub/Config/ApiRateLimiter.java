@@ -1,6 +1,8 @@
 package co.za.kasihub.Config;
 
 import co.za.kasihub.Exception.RateLimitExceededException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -34,6 +36,7 @@ public class ApiRateLimiter {
     private static final int MAX_BUCKET_KEYS = 5_000;
 
     private final Clock clock;
+    private final boolean demoMode;
     private final Map<String, Deque<Instant>> userLoginIpBuckets = new ConcurrentHashMap<>();
     private final Map<String, Deque<Instant>> userLoginEmailBuckets = new ConcurrentHashMap<>();
     private final Map<String, Deque<Instant>> userRegisterIpBuckets = new ConcurrentHashMap<>();
@@ -44,11 +47,21 @@ public class ApiRateLimiter {
     private final Map<String, Deque<Instant>> messageUserBuckets = new ConcurrentHashMap<>();
 
     public ApiRateLimiter() {
-        this(Clock.systemUTC());
+        this(Clock.systemUTC(), false);
     }
 
     public ApiRateLimiter(Clock clock) {
+        this(clock, false);
+    }
+
+    @Autowired
+    public ApiRateLimiter(@Value("${kasihub.demo.enabled:false}") boolean demoMode) {
+        this(Clock.systemUTC(), demoMode);
+    }
+
+    public ApiRateLimiter(Clock clock, boolean demoMode) {
         this.clock = clock;
+        this.demoMode = demoMode;
     }
 
     public void checkUserLogin(String email, String clientIp) {
@@ -58,7 +71,10 @@ public class ApiRateLimiter {
                 userLoginIpBuckets, safeIp, MAX_USER_LOGIN_PER_IP, AUTH_WINDOW, now,
                 "Too many sign-in attempts from this network. Please try again later."
         );
-        if (email != null && !email.isBlank()) {
+        // In demo mode, skip global per-email lockout for the two shared public demo accounts
+        // so failed (or frequent) logins from one visitor cannot lock other visitors out.
+        // Per-IP rate limiting above still protects each source IP against spam/BCrypt DoS.
+        if (email != null && !email.isBlank() && !(demoMode && DemoDataSeeder.isDemoEmail(email))) {
             String safeEmail = normalizeKey(email, "");
             checkAndRecord(
                     userLoginEmailBuckets, safeEmail, MAX_USER_LOGIN_PER_EMAIL, AUTH_WINDOW, now,

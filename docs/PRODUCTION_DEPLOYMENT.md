@@ -3,6 +3,8 @@
 This document describes how to build, configure, verify, and prepare the **Kasi Hub** Spring Boot backend for production deployment on **Google Cloud Run** with **Google Cloud SQL for PostgreSQL** in **`africa-south1` (Johannesburg)**.
 
 > **Scope note:** This guide covers production readiness and configuration. Do not commit real credentials, `.env` files, or service-account keys to Git. All examples below use placeholder values only.
+>
+> **Dual-deployment note:** Kasi Hub also supports a zero-monthly-cost public pilot target (**Cloudflare Pages + Render Free + Neon Free**, activated via `SPRING_PROFILES_ACTIVE=render` and `render.yaml`) without changing any Google Cloud Run / Cloud SQL configuration in this guide. See [`docs/FREE_HOSTING_DEPLOYMENT.md`](FREE_HOSTING_DEPLOYMENT.md) for the free-pilot setup and the zero-rewrite migration path back to Google Cloud.
 
 ---
 

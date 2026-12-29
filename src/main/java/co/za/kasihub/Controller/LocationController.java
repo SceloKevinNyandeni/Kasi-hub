@@ -1,6 +1,7 @@
 package co.za.kasihub.Controller;
 
 import co.za.kasihub.Config.ApiRateLimiter;
+import co.za.kasihub.Config.ClientIpResolver;
 import co.za.kasihub.DTO.DrivingRouteDto;
 import co.za.kasihub.DTO.LocationSuggestionDto;
 import co.za.kasihub.Exception.RoutingUnavailableException;
@@ -25,15 +26,23 @@ public class LocationController {
     private final ILocationService locationService;
     private final ObjectProvider<IRoutingService> routingServiceProvider;
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
+    private final ObjectProvider<ClientIpResolver> clientIpResolverProvider;
 
     public LocationController(
             ILocationService locationService,
             ObjectProvider<IRoutingService> routingServiceProvider,
-            ObjectProvider<ApiRateLimiter> apiRateLimiterProvider
+            ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
+            ObjectProvider<ClientIpResolver> clientIpResolverProvider
     ) {
         this.locationService = locationService;
         this.routingServiceProvider = routingServiceProvider;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
+        this.clientIpResolverProvider = clientIpResolverProvider;
+    }
+
+    private String resolveClientIp(HttpServletRequest request) {
+        ClientIpResolver resolver = clientIpResolverProvider != null ? clientIpResolverProvider.getIfAvailable() : null;
+        return resolver != null ? resolver.resolve(request) : request.getRemoteAddr();
     }
 
     @GetMapping("/search")
@@ -44,7 +53,7 @@ public class LocationController {
     ) {
         ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
         if (rateLimiter != null) {
-            rateLimiter.checkLocationLookup(httpRequest.getRemoteAddr());
+            rateLimiter.checkLocationLookup(resolveClientIp(httpRequest));
         }
         int safeLimit = limit <= 0 ? LocationService.DEFAULT_LIMIT : limit;
         return ResponseEntity.ok(locationService.searchLocations(query, safeLimit));
@@ -58,7 +67,7 @@ public class LocationController {
     ) {
         ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
         if (rateLimiter != null) {
-            rateLimiter.checkLocationLookup(httpRequest.getRemoteAddr());
+            rateLimiter.checkLocationLookup(resolveClientIp(httpRequest));
         }
         return ResponseEntity.ok(locationService.reverseGeocode(lat, lng));
     }
@@ -73,7 +82,7 @@ public class LocationController {
     ) {
         ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
         if (rateLimiter != null) {
-            rateLimiter.checkRouteLookup(httpRequest.getRemoteAddr());
+            rateLimiter.checkRouteLookup(resolveClientIp(httpRequest));
         }
         IRoutingService routingService = routingServiceProvider.getIfAvailable();
         if (routingService == null) {

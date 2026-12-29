@@ -1,6 +1,7 @@
 package co.za.kasihub.admin;
 
 import co.za.kasihub.Config.ApiRateLimiter;
+import co.za.kasihub.Config.ClientIpResolver;
 import co.za.kasihub.admin.dto.AdminLoginRequestDto;
 import co.za.kasihub.admin.dto.AdminProfileDto;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,6 +30,7 @@ public class AdminAuthController {
 
     private final AdminAuthService adminAuthService;
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
+    private final ObjectProvider<ClientIpResolver> clientIpResolverProvider;
     private final boolean cookieSecure;
     private final String cookieSameSite;
     private final String cookiePath;
@@ -37,6 +39,7 @@ public class AdminAuthController {
     public AdminAuthController(
             AdminAuthService adminAuthService,
             ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
+            ObjectProvider<ClientIpResolver> clientIpResolverProvider,
             @Value("${kasihub.admin.session.cookie-secure:false}") boolean cookieSecure,
             @Value("${kasihub.admin.session.cookie-same-site:Strict}") String cookieSameSite,
             @Value("${kasihub.admin.session.cookie-path:/api/admin}") String cookiePath,
@@ -44,6 +47,7 @@ public class AdminAuthController {
     ) {
         this.adminAuthService = adminAuthService;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
+        this.clientIpResolverProvider = clientIpResolverProvider;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Strict" : cookieSameSite.trim();
         this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? ADMIN_COOKIE_PATH : cookiePath.trim();
@@ -138,7 +142,8 @@ public class AdminAuthController {
         return builder.build();
     }
 
-    private static String resolveClientIp(HttpServletRequest request) {
-        return request.getRemoteAddr();
+    private String resolveClientIp(HttpServletRequest request) {
+        ClientIpResolver resolver = clientIpResolverProvider != null ? clientIpResolverProvider.getIfAvailable() : null;
+        return resolver != null ? resolver.resolve(request) : request.getRemoteAddr();
     }
 }

@@ -1,5 +1,7 @@
 package co.za.kasihub.passwordreset;
 
+import co.za.kasihub.Config.ClientIpResolver;
+import co.za.kasihub.Config.DemoDataSeeder;
 import co.za.kasihub.passwordreset.dto.ForgotPasswordRequestDto;
 import co.za.kasihub.passwordreset.dto.MessageResponseDto;
 import co.za.kasihub.passwordreset.dto.ResetPasswordRequestDto;
@@ -9,9 +11,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,28 +29,34 @@ import org.springframework.web.bind.annotation.RestController;
 public class PasswordResetController {
 
     private final PasswordResetService passwordResetService;
+    private final ObjectProvider<ClientIpResolver> clientIpResolverProvider;
     private final boolean cookieSecure;
     private final String cookieSameSite;
     private final String cookiePath;
     private final String cookieDomain;
+    private final boolean demoMode;
 
     public PasswordResetController(PasswordResetService passwordResetService) {
-        this(passwordResetService, false, "Lax", "/", "");
+        this(passwordResetService, null, false, "Lax", "/", "", false);
     }
 
     @Autowired
     public PasswordResetController(
             PasswordResetService passwordResetService,
+            ObjectProvider<ClientIpResolver> clientIpResolverProvider,
             @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
             @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite,
             @Value("${kasihub.user.session.cookie-path:/}") String cookiePath,
-            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain
+            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain,
+            @Value("${kasihub.demo.enabled:false}") boolean demoMode
     ) {
         this.passwordResetService = passwordResetService;
+        this.clientIpResolverProvider = clientIpResolverProvider;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
         this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? "/" : cookiePath.trim();
         this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
+        this.demoMode = demoMode;
     }
 
     @PostMapping("/forgot-password")
@@ -54,16 +64,24 @@ public class PasswordResetController {
             @Valid @RequestBody ForgotPasswordRequestDto request,
             HttpServletRequest httpRequest
     ) {
+        if (demoMode && DemoDataSeeder.isDemoEmail(request.getEmail())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(new MessageResponseDto("Password changes are disabled for demo accounts in portfolio demo mode."));
+        }
         String clientIp = resolveClientIp(httpRequest);
         MessageResponseDto response = passwordResetService.requestPasswordReset(request.getEmail(), clientIp);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/verify-reset-code")
-    public ResponseEntity<VerifyResetCodeResponseDto> verifyResetCode(
+    public ResponseEntity<?> verifyResetCode(
             @Valid @RequestBody VerifyResetCodeRequestDto request,
             HttpServletRequest httpRequest
     ) {
+        if (demoMode && DemoDataSeeder.isDemoEmail(request.getEmail())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(new MessageResponseDto("Password changes are disabled for demo accounts in portfolio demo mode."));
+        }
         String clientIp = resolveClientIp(httpRequest);
         VerifyResetCodeResponseDto response = passwordResetService.verifyResetCode(
                 request.getEmail(),
@@ -79,6 +97,10 @@ public class PasswordResetController {
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
+        if (demoMode) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(new MessageResponseDto("Password changes are disabled in portfolio demo mode."));
+        }
         MessageResponseDto response = passwordResetService.resetPassword(request);
 
         // Terminate any active session after a password reset so the user must sign in again
@@ -102,8 +124,7 @@ public class PasswordResetController {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        // Rely on request.getRemoteAddr() with server.forward-headers-strategy=framework
-        // so spoofable client-supplied X-Forwarded-For headers are never trusted directly.
-        return request.getRemoteAddr();
+        ClientIpResolver resolver = clientIpResolverProvider != null ? clientIpResolverProvider.getIfAvailable() : null;
+        return resolver != null ? resolver.resolve(request) : request.getRemoteAddr();
     }
 }

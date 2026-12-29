@@ -1,0 +1,61 @@
+# Kasi Hub — Render Free Portfolio Demo Blueprint (Additive; does not alter Google Cloud Run deployment)
+# Docs: docs/FREE_HOSTING_DEPLOYMENT.md
+# Free-tier limits: 512 MB RAM, 0.1 CPU, 750 workspace hours/month, 15-min idle spin-down,
+# no persistent disk, outbound SMTP ports 25/465/587 blocked. No payment card required.
+services:
+  - type: web
+    name: kasi-hub-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Uses liveness (0 DB queries) so Render's 5s health probes do not keep Neon Free awake.
+    # Post-deploy verification probes /actuator/health/readiness to validate DB connectivity.
+    healthCheckPath: /actuator/health/liveness
+    # Keep autoDeploy disabled until deployment is explicitly approved.
+    autoDeploy: false
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: render
+      # Conservative JVM sizing tuned for Render Free's 512 MB RAM / 0.1 CPU ceiling (Java 25 + AppCDS)
+      - key: JAVA_OPTS
+        value: "-XX:MaxRAMPercentage=45.0 -XX:InitialRAMPercentage=15.0 -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m -Xss256k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:SharedArchiveFile=/app/app.jsa"
+      - key: DB_POOL_MAX_SIZE
+        value: "3"
+      - key: DB_POOL_MIN_IDLE
+        value: "0"
+      - key: DB_KEEPALIVE_TIME_MS
+        value: "0"
+      # Portfolio demo mode: outbound email disabled cleanly (no codes logged/shown), 2 non-admin demo accounts seeded
+      - key: DEMO_MODE_ENABLED
+        value: "true"
+      - key: EMAIL_PROVIDER
+        value: disabled
+      - key: USER_SESSION_COOKIE_SAME_SITE
+        value: Lax
+      - key: ADMIN_SESSION_COOKIE_SAME_SITE
+        value: Strict
+      - key: GEOCODING_USER_AGENT
+        value: "KasiHub/1.0 (portfolio-demo)"
+      # Sensitive & environment-specific values — configure in Render Dashboard (never commit!)
+      - key: DB_URL
+        sync: false
+      - key: FLYWAY_DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Shared secret matching Cloudflare Pages runtime secret PROXY_SHARED_SECRET (anti-spoofing)
+      - key: PROXY_SHARED_SECRET
+        sync: false
+      # Optional overrides for seeded non-admin demo account passwords (defaults exist for demo only)
+      - key: DEMO_CUSTOMER_PASSWORD
+        sync: false
+      - key: DEMO_PROVIDER_PASSWORD
+        sync: false
+      - key: ROUTING_API_KEY
+        sync: false

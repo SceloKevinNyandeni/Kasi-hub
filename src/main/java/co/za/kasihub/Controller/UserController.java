@@ -1,6 +1,8 @@
 package co.za.kasihub.Controller;
 
 import co.za.kasihub.Config.ApiRateLimiter;
+import co.za.kasihub.Config.ClientIpResolver;
+import co.za.kasihub.Config.DemoDataSeeder;
 import co.za.kasihub.DTO.DeleteAccountRequest;
 import co.za.kasihub.DTO.LoginRequest;
 import co.za.kasihub.DTO.RequestRegistration;
@@ -44,28 +46,34 @@ public class UserController {
     private final IUserService userService;
     private final SecurityContextRepository securityContextRepository;
     private final ObjectProvider<ApiRateLimiter> apiRateLimiterProvider;
+    private final ObjectProvider<ClientIpResolver> clientIpResolverProvider;
     private final boolean cookieSecure;
     private final String cookieSameSite;
     private final String cookiePath;
     private final String cookieDomain;
+    private final boolean demoMode;
 
     @Autowired
     public UserController(
             IUserService userService,
             SecurityContextRepository securityContextRepository,
             ObjectProvider<ApiRateLimiter> apiRateLimiterProvider,
+            ObjectProvider<ClientIpResolver> clientIpResolverProvider,
             @Value("${kasihub.user.session.cookie-secure:false}") boolean cookieSecure,
             @Value("${kasihub.user.session.cookie-same-site:Lax}") String cookieSameSite,
             @Value("${kasihub.user.session.cookie-path:/}") String cookiePath,
-            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain
+            @Value("${kasihub.user.session.cookie-domain:}") String cookieDomain,
+            @Value("${kasihub.demo.enabled:false}") boolean demoMode
     ) {
         this.userService = userService;
         this.securityContextRepository = securityContextRepository;
         this.apiRateLimiterProvider = apiRateLimiterProvider;
+        this.clientIpResolverProvider = clientIpResolverProvider;
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = (cookieSameSite == null || cookieSameSite.isBlank()) ? "Lax" : cookieSameSite.trim();
         this.cookiePath = (cookiePath == null || cookiePath.isBlank()) ? "/" : cookiePath.trim();
         this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
+        this.demoMode = demoMode;
     }
 
     private ResponseCookie buildSessionCookie(String value, Duration maxAge) {
@@ -117,6 +125,11 @@ public class UserController {
         response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie.toString());
     }
 
+    private String resolveClientIp(HttpServletRequest request) {
+        ClientIpResolver resolver = clientIpResolverProvider != null ? clientIpResolverProvider.getIfAvailable() : null;
+        return resolver != null ? resolver.resolve(request) : request.getRemoteAddr();
+    }
+
     // 1. Register a new user via Factory + PasswordEncoder and start an authenticated session
     @PostMapping("/register")
     public ResponseEntity<?> registerUser(
@@ -124,9 +137,16 @@ public class UserController {
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
+        if (demoMode) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "status", 403,
+                    "error", "Forbidden",
+                    "message", "Public registration is disabled in this portfolio demo. Please sign in with one of the demo accounts."
+            ));
+        }
         ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
         if (rateLimiter != null) {
-            rateLimiter.checkUserRegister(httpRequest.getRemoteAddr());
+            rateLimiter.checkUserRegister(resolveClientIp(httpRequest));
         }
         try {
             User createdUser = userService.registerUser(
@@ -161,7 +181,7 @@ public class UserController {
         }
         ApiRateLimiter rateLimiter = apiRateLimiterProvider.getIfAvailable();
         if (rateLimiter != null) {
-            rateLimiter.checkUserLogin(request.getEmail(), httpRequest.getRemoteAddr());
+            rateLimiter.checkUserLogin(request.getEmail(), resolveClientIp(httpRequest));
         }
         User user = userService.authenticate(request.getEmail(), request.getPassword());
         if (user == null) {
@@ -227,6 +247,13 @@ public class UserController {
         User user = resolveAuthenticatedUser(authentication);
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Authentication is required.");
+        }
+        if (demoMode && DemoDataSeeder.isDemoEmail(user.getEmail())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "status", 403,
+                    "error", "Forbidden",
+                    "message", "Demo accounts cannot be deleted in portfolio demo mode."
+            ));
         }
         userService.deleteOwnAccount(user.getUserId(), request.getPassword());
 
@@ -309,6 +336,9 @@ public class UserController {
         if (existingUser == null) {
             return ResponseEntity.notFound().build();
         }
+        if (demoMode && DemoDataSeeder.isDemoEmail(existingUser.getEmail())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
 
         existingUser.setFullName(updatedUser.getFullName());
         existingUser.setPhoneNumber(updatedUser.getPhoneNumber());
@@ -324,8 +354,12 @@ public class UserController {
     // 11. Delete user by ID (IService.delete)
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        if (userService.read(id) == null) {
+        User existingUser = userService.read(id);
+        if (existingUser == null) {
             return ResponseEntity.notFound().build();
+        }
+        if (demoMode && DemoDataSeeder.isDemoEmail(existingUser.getEmail())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         userService.delete(id);
         return ResponseEntity.noContent().build();

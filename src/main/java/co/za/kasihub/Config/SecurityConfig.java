@@ -244,7 +244,7 @@ public class SecurityConfig {
                                 "/actuator/health/readiness"
                         ).permitAll()
                         .requestMatchers("/actuator/**").denyAll()
-                        .requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/csrf", "/api/public/capabilities").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/forgot-password",
                                 "/api/auth/verify-reset-code",
